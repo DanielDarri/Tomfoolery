@@ -27,10 +27,12 @@ export function resetAbilities(ent, keepUlt = true) {
   ent.force = null;
   ent.lastHurtT = 99;
   ent.dashHit = false;
+  ent.hist = [];   // Bat: recent positions + health for Rewind
+  ent.histT = 0;
 }
 
 export function ultActive(ent) {
-  return ent.furyT > 0 || ent.stormT > 0 || ent.railT > 0 || ent.juggT > 0 || ent.breathT > 0 || (ent.force && ent.force.type === 'leap');
+  return ent.furyT > 0 || ent.stormT > 0 || ent.railT > 0 || ent.juggT > 0 || ent.breathT > 0 || (ent.force && (ent.force.type === 'leap' || ent.force.type === 'rewind'));
 }
 
 const fwd = (ent) => [-Math.sin(ent.yaw), -Math.cos(ent.yaw)];
@@ -321,7 +323,7 @@ export class Abilities {
   }
   shotgun_e(ent) {
     if (ent.health >= ent.maxHealth) return false;
-    const healed = Math.min(300, ent.maxHealth - ent.health);
+    const healed = Math.min(PATCH_HEAL, ent.maxHealth - ent.health);
     ent.health += healed;
     const G = this.G;
     G.effects.ring(ent.pos, 0x3dffa2, 2.2, 0.5);
@@ -334,6 +336,137 @@ export class Abilities {
     ent.ammo = ent.weapon.mag;
     ent.reloadT = 0;
     sfx.ult(this.vol(ent));
+  }
+
+  // ------------------------------------------------------------ Bat
+  /** Boomerang: flies out along the aim, then homes back to the thrower. */
+  bat_shift(ent) {
+    const G = this.G;
+    const o = new THREE.Vector3(), dir = new THREE.Vector3();
+    G.aimRay(ent, o, dir);
+    const pos = o.clone().addScaledVector(dir, 0.6);
+    pos.y -= 0.15;
+    const mesh = makeBoomerang();
+    mesh.position.copy(pos);
+    G.scene.add(mesh);
+    this.projectiles.push({ kind: 'boomerang', owner: ent, pos, dir, phase: 'out', travelled: 0, t: 4, mesh, hits: new Set() });
+    sfx.throw(this.vol(ent));
+    if (ent === G.player) G.vmAttack();
+  }
+  /** Home Run: dash to the nearest enemy within range and crit them. */
+  bat_e(ent) {
+    const G = this.G;
+    const eye = new THREE.Vector3(ent.pos.x, ent.pos.y + 1.2, ent.pos.z), chest = new THREE.Vector3();
+    let best = null, bestD = HOMERUN_RANGE;
+    for (const opp of G.opponents(ent)) {
+      if (!opp.alive) continue;
+      const d = opp.pos.distanceTo(ent.pos);
+      if (d < bestD && G.clearLine(eye, chest.set(opp.pos.x, opp.pos.y + 1.2, opp.pos.z))) { best = opp; bestD = d; }
+    }
+    if (!best) {
+      if (ent === G.player) G.feed('NO TARGET WITHIN 5m', 'bad');
+      return false;
+    }
+    ent.yaw = Math.atan2(-(best.pos.x - ent.pos.x), -(best.pos.z - ent.pos.z));
+    ent.force = { type: 'lunge', target: best, t: 0.45, onArrive: (ok) => this.homeRun(ent, best, ok) };
+    sfx.dash(this.vol(ent));
+    if (ent === G.player) G.vmAttack();
+  }
+  homeRun(ent, opp, ok) {
+    const G = this.G;
+    if (!ok || !opp.alive || !ent.alive) return;
+    const hitPos = new THREE.Vector3(opp.pos.x, opp.pos.y + 1.2, opp.pos.z);
+    if (opp.deflectT > 0) {
+      ent.stunT = Math.max(ent.stunT, 1);
+      G.effects.burst(hitPos, 0x66f0ff, 14, 3);
+      sfx.parry();
+      G.feed(ent === G.player ? 'PARRIED — STUNNED!' : 'PARRY!', ent === G.player ? 'bad' : 'good');
+      return;
+    }
+    if (!(opp.juggT > 0) && !opp.dummy) {
+      const dx = opp.pos.x - ent.pos.x, dz = opp.pos.z - ent.pos.z, d = Math.hypot(dx, dz) || 1;
+      opp.force = { type: 'knock', vx: (dx / d) * 15, vz: (dz / d) * 15, t: 0.25 };
+      opp.vel.y = 5;
+      opp.grounded = false;
+      opp.stunT = Math.max(opp.stunT, 0.5);
+    }
+    G.effects.burst(hitPos, 0xffd23f, 26, 6);
+    G.effects.ring(hitPos.clone().setY(opp.pos.y + 0.05), 0xffd23f, 2.2, 0.35);
+    G.shake(opp === G.player ? 0.5 : 0.3);
+    sfx.thud();
+    G.feed(opp === G.player ? 'CRITICALLY HIT!' : 'HOME RUN — CRIT!', opp === G.player ? 'bad' : 'good');
+    G.applyDamage(opp, HOMERUN_DMG, ent, false, true);
+  }
+  /** Rewind: fly back along the last 4 seconds of your path and restore the health you had then. */
+  bat_q(ent) {
+    const G = this.G;
+    const path = [{ x: ent.pos.x, y: ent.pos.y, z: ent.pos.z, h: ent.health }, ...ent.hist.slice().reverse()];
+    const oldest = path[path.length - 1];
+    ent.hist = [];
+    ent.stunT = 0;
+    ent.vel.set(0, 0, 0);
+    G.effects.ring(ent.pos, 0x66f0ff, 2, 0.4);
+    ent.force = {
+      type: 'rewind', path, t: REWIND_TIME, dur: REWIND_TIME,
+      onEnd: () => {
+        const gained = Math.max(0, oldest.h - ent.health);
+        ent.health = Math.min(ent.maxHealth, Math.max(ent.health, oldest.h));
+        ent.burnT = 0;
+        G.effects.ring(ent.pos, 0x66f0ff, 2.4, 0.5);
+        G.effects.burst(new THREE.Vector3(ent.pos.x, ent.pos.y + 1.1, ent.pos.z), 0x66f0ff, 24, 4);
+        if (gained > 0) G.feed(ent === G.player ? `REWOUND +${Math.round(gained)} HP` : `⚠ AI REWOUND +${Math.round(gained)} HP`, ent === G.player ? 'good' : 'bad');
+      },
+    };
+    sfx.recon(this.vol(ent));
+  }
+
+  updateBoomerang(p, dt, playing) {
+    const G = this.G;
+    const o = p.owner;
+    p.mesh.rotation.y += dt * 22;
+    if (p.phase === 'out') {
+      const len = BOOMERANG_SPEED * dt;
+      const wall = G.worldHit(p.pos, p.dir, len);
+      if (wall) {
+        p.pos.copy(wall.point).addScaledVector(p.dir, -0.1);
+        G.effects.burst(p.pos, 0xc8955a, 5, 2);
+        p.phase = 'back';
+        p.hits.clear();
+      } else {
+        p.pos.addScaledVector(p.dir, len);
+        p.travelled += len;
+        if (p.travelled >= BOOMERANG_RANGE) { p.phase = 'back'; p.hits.clear(); }
+      }
+    } else {
+      // home back to the thrower (passes through walls on the way back)
+      const to = new THREE.Vector3(o.pos.x, o.pos.y + 1.1 * sizeOf(o), o.pos.z).sub(p.pos);
+      const d = to.length();
+      if (d < 0.9 && o.alive) {
+        if (o === G.player) sfx.reload();
+        return true;
+      }
+      p.pos.addScaledVector(to.divideScalar(d || 1), Math.min(d, BOOMERANG_SPEED * 1.1 * dt));
+    }
+    p.mesh.position.copy(p.pos);
+    if (playing) {
+      const chest = new THREE.Vector3();
+      for (const opp of G.opponents(o)) {
+        if (!opp.alive || p.hits.has(opp)) continue;
+        const s = sizeOf(opp);
+        if (p.pos.distanceTo(chest.set(opp.pos.x, opp.pos.y + 1.0 * s, opp.pos.z)) > 0.75 * s + 0.2) continue;
+        p.hits.add(opp);
+        if (opp.deflectT > 0) {
+          G.effects.burst(p.pos, 0x66f0ff, 12, 3);
+          sfx.parry();
+          if (p.phase === 'out') { p.phase = 'back'; p.hits.clear(); p.hits.add(opp); }
+          continue;
+        }
+        G.effects.burst(p.pos, 0xff2a3a, 10, 3);
+        sfx.thud();
+        G.applyDamage(opp, BOOMERANG_DMG, o, false);
+      }
+    }
+    return p.t <= 0;
   }
 
   /** Chain hook: flies out along the aim ray, yanks the first enemy it touches. Returns true when done. */
@@ -433,6 +566,18 @@ export class Abilities {
       ent.breathT = Math.max(0, ent.breathT - dt);
       if (ent.shieldT > 0) { ent.shieldT -= dt; if (ent.shieldT <= 0) ent.shield = 0; }
       ent.lastHurtT += dt;
+      // Bat: remember the last 4s for Rewind (10 samples a second)
+      if (ent.weapon.id === 'bat' && !(ent.force && ent.force.type === 'rewind')) {
+        ent.histT += dt;
+        if (ent.histT >= 0.1 && ent.alive) {
+          ent.histT = 0;
+          ent.hist.push({ x: ent.pos.x, y: ent.pos.y, z: ent.pos.z, h: ent.health });
+          if (ent.hist.length > REWIND_SAMPLES) ent.hist.shift();
+        }
+      }
+      if (ent.force && ent.force.type === 'rewind' && Math.random() < dt * 40) {
+        G.effects.burst(new THREE.Vector3(ent.pos.x, ent.pos.y + 0.3 + Math.random() * 1.4, ent.pos.z), 0x66f0ff, 2, 1);
+      }
       if (ent.burnT > 0) {
         ent.burnT -= dt;
         ent.burnTick -= dt;
@@ -523,6 +668,10 @@ export class Abilities {
       p.t -= dt;
       if (p.kind === 'hook') {
         if (this.updateHook(p, dt, playing)) { this.projectiles.splice(i, 1); G.scene.remove(p.mesh); }
+        continue;
+      }
+      if (p.kind === 'boomerang') {
+        if (this.updateBoomerang(p, dt, playing)) { this.projectiles.splice(i, 1); G.scene.remove(p.mesh); }
         continue;
       }
       if (p.kind === 'fire') {
@@ -620,6 +769,25 @@ export class Abilities {
 }
 
 const HOOK_SPEED = 55, HOOK_RANGE = 22;
+const PATCH_HEAL = 150;
+const BOOMERANG_SPEED = 28, BOOMERANG_RANGE = 18, BOOMERANG_DMG = 35;
+const HOMERUN_RANGE = 5, HOMERUN_DMG = 130;
+const REWIND_SAMPLES = 40, REWIND_TIME = 0.6; // 40 samples x 0.1s = 4 seconds
+const boomMat = new THREE.MeshStandardMaterial({ color: 0xc8955a, roughness: 0.6 });
+const boomTipMat = new THREE.MeshStandardMaterial({ color: 0xf48fb1, roughness: 0.5 });
+function makeBoomerang() {
+  const g = new THREE.Group();
+  for (const s of [1, -1]) {
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.03, 0.09), boomMat);
+    arm.position.set(0.14 * s, 0, 0.08);
+    arm.rotation.y = 0.6 * s;
+    const tip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.035, 0.095), boomTipMat);
+    tip.position.set(0.17 * s, 0, 0);
+    arm.add(tip);
+    g.add(arm);
+  }
+  return g;
+}
 const hookGeo = new THREE.TetrahedronGeometry(0.14);
 const hookMat = new THREE.MeshStandardMaterial({ color: 0xc0c8d8, metalness: 0.9, roughness: 0.3 });
 const chainMat = new THREE.MeshStandardMaterial({ color: 0x8a919e, metalness: 0.8, roughness: 0.4 });

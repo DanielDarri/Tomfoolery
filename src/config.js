@@ -88,8 +88,22 @@ export const WEAPONS = {
     extra: { key: 'RMB', icon: '🎯', name: 'Choke Shot', desc: 'Tight, longer-range spread: less damage per shot, no falloff until 20m.' },
     abilities: {
       shift: { name: 'Chain Hook', icon: '⛓️', cd: 7, desc: 'Throw a hook (22m). If it catches an enemy: 20 damage and they get yanked right up to you.' },
-      e: { name: 'Patch Up', icon: '🩹', cd: 14, desc: 'Instantly heal 300 HP.' },
+      e: { name: 'Patch Up', icon: '🩹', cd: 16, desc: 'Instantly heal 150 HP.' },
       q: { name: "Dragon's Breath", icon: '🐉', desc: '6s: no reloading, 40% faster pumps, every pellet hit sets the target on fire.' },
+    },
+  },
+  bat: {
+    id: 'bat', name: 'Bat', icon: '🏏', type: 'melee',
+    damage: 70, range: 2.6, cooldown: 0.6, windup: 0.1,
+    speedMult: 1.25, maxHealth: 300,
+    keys: { e: 'R' }, // his second ability is on R (melee fighters never reload)
+    role: 'Trickster', color: '#f48fb1',
+    desc: 'Bat in hand, boomerang on the belt and a stopwatch in his pocket. Hit, vanish, rewind.',
+    stats: { damage: 7, speed: 8, health: 7, range: 4 },
+    abilities: {
+      shift: { name: 'Boomerang', icon: '🪃', cd: 6, desc: 'Throw a boomerang where you aim (18m). It comes back to you: 35 damage on the way out and again on the way back.' },
+      e: { name: 'Home Run', icon: '⚾', cd: 8, desc: 'Dash to the nearest enemy within 5m and land a critical hit: 130 damage, knockback and a short stun.' },
+      q: { name: 'Rewind', icon: '⏪', desc: 'Reverse your own time by 4 seconds: you fly back along your path and get back the health you had then. Untouchable while rewinding.' },
     },
   },
 };

@@ -37,7 +37,7 @@
       <div id="practice-panel">
         <div class="pp-title">PRACTICE RANGE</div>
         <div id="pp-stats"></div>
-        <div class="pp-keys"><kbd>1</kbd>–<kbd>6</kbd> switch fighter · <kbd>Esc</kbd> pause / quit</div>
+        <div class="pp-keys"><kbd>1</kbd>–<kbd>7</kbd> switch fighter · <kbd>Esc</kbd> pause / quit</div>
       </div>
 
       <div id="bottom-left">
@@ -64,42 +64,36 @@
     </div>
 
     <!-- Main menu -->
-    <div id="menu" class="overlay">
-      <div class="panel menu-panel">
-        <header class="menu-head">
-          <h1>ARENA<span>DUEL</span></h1>
-          <p class="tag">1v1 · VS AI · First to 3 rounds</p>
-        </header>
+    <div id="menu" class="overlay menu">
+      <div class="snow" aria-hidden="true"></div>
 
-        <section>
-          <h2>Choose your fighter <small class="hint">← → to browse</small></h2>
-          <div id="roster" class="roster"></div>
-        </section>
-
-        <section id="fighter" class="fighter"></section>
-
-        <div class="row">
-          <div class="field">
-            <h2>Opponent</h2>
-            <div id="ai-weapon" class="opp"></div>
-          </div>
-          <div class="field">
-            <h2>Difficulty</h2>
-            <div id="difficulty" class="seg"></div>
-            <h2 class="sens-label">Mouse sensitivity <span id="sens-val">1.0</span></h2>
-            <input type="range" id="sens" min="0.2" max="6" step="0.1" value="1" />
-            <h2 class="sens-label">Aim assist <small class="hint">helps with TrackPoints &amp; touchpads</small></h2>
-            <div id="assist" class="seg"></div>
-          </div>
+      <!-- Title screen -->
+      <section id="scr-home" class="screen home">
+        <div class="logo">
+          <div class="logo-kicker">❄ HOLIDAY SEASON ❄</div>
+          <h1 class="logo-title">ARENA<span>DUEL</span></h1>
+          <p class="tag">1v1 arena brawler · 7 fighters · vs AI</p>
         </div>
-
-        <div class="start-row">
-          <button id="start" class="btn primary">START MATCH</button>
-          <button id="practice" class="btn practice">🎯 PRACTICE RANGE</button>
-        </div>
+        <nav class="main-nav">
+          <button class="nav-btn play" data-go="play">
+            <span class="nb-ico">⚔️</span>
+            <span class="nb-txt"><b>PLAY</b><small>Duel the AI · first to 3 rounds</small></span>
+            <span class="nb-arrow">›</span>
+          </button>
+          <button class="nav-btn practice" data-go="practice">
+            <span class="nb-ico">🎯</span>
+            <span class="nb-txt"><b>PRACTICE</b><small>Training range with dummies</small></span>
+            <span class="nb-arrow">›</span>
+          </button>
+          <button class="nav-btn customize" data-go="customize">
+            <span class="nb-ico">🎄</span>
+            <span class="nb-txt"><b>CUSTOMIZE</b><small>Christmas skins &amp; controls</small></span>
+            <span class="nb-arrow">›</span>
+          </button>
+        </nav>
         <div class="controls">
           <span><kbd>WASD</kbd> move</span>
-          <span><kbd>Space</kbd> jump (×2 sword)</span>
+          <span><kbd>Space</kbd> jump</span>
           <span><kbd>LMB</kbd> / <kbd>F</kbd> attack</span>
           <span><kbd>RMB</kbd> / <kbd>C</kbd> scope · alt fire</span>
           <span><kbd>R</kbd> reload</span>
@@ -107,6 +101,79 @@
           <span><kbd>Q</kbd> ultimate</span>
           <span><kbd>Esc</kbd> pause</span>
         </div>
+      </section>
+
+      <!-- Play -->
+      <section id="scr-play" class="screen hidden">
+        <div class="panel menu-panel">
+          <header class="scr-head">
+            <button class="back" title="Back (Esc)">‹ BACK</button>
+            <div><h1 class="scr-title">PLAY</h1><p class="tag">Duel vs AI · first to 3 rounds</p></div>
+          </header>
+          <div class="picker-slot"></div>
+          <div class="row">
+            <div class="field">
+              <h2>Opponent</h2>
+              <div id="ai-weapon" class="opp"></div>
+            </div>
+            <div class="field">
+              <h2>Difficulty</h2>
+              <div id="difficulty" class="seg"></div>
+            </div>
+          </div>
+          <button id="start" class="btn primary big">START MATCH</button>
+        </div>
+      </section>
+
+      <!-- Practice -->
+      <section id="scr-practice" class="screen hidden">
+        <div class="panel menu-panel">
+          <header class="scr-head">
+            <button class="back" title="Back (Esc)">‹ BACK</button>
+            <div><h1 class="scr-title green">PRACTICE</h1><p class="tag">8 dummies · damage numbers · DPS meter · switch fighter with 1–7</p></div>
+          </header>
+          <div class="picker-slot"></div>
+          <div class="row">
+            <div class="field">
+              <h2>Dummy health</h2>
+              <div id="dummy-hp" class="seg"></div>
+            </div>
+            <div class="field">
+              <h2>Ultimate charge</h2>
+              <div id="practice-ult" class="seg"></div>
+            </div>
+          </div>
+          <button id="practice" class="btn primary big green">START PRACTICE</button>
+        </div>
+      </section>
+
+      <!-- Customize -->
+      <section id="scr-customize" class="screen customize hidden">
+        <div class="panel cust-panel">
+          <header class="scr-head">
+            <button class="back" title="Back (Esc)">‹ BACK</button>
+            <div><h1 class="scr-title gold">CUSTOMIZE</h1><p class="tag">Skins are cosmetic · the AI wears your pick too</p></div>
+          </header>
+          <h2>Fighter <small class="hint">← → to browse</small></h2>
+          <div id="cust-roster" class="roster mini"></div>
+          <h2>Skin</h2>
+          <div id="skin-list" class="skins"></div>
+          <h2>Controls</h2>
+          <div class="ctrl-grid">
+            <label class="sens-label">Mouse sensitivity <span id="sens-val">1.0</span></label>
+            <input type="range" id="sens" min="0.2" max="6" step="0.1" value="1" />
+            <label class="sens-label">Aim assist <small class="hint">helps with TrackPoints &amp; touchpads</small></label>
+            <div id="assist" class="seg"></div>
+          </div>
+        </div>
+        <div id="preview-label" class="preview-label"></div>
+      </section>
+
+      <!-- Fighter picker shared by Play and Practice (moved into whichever is open) -->
+      <div id="picker" class="picker">
+        <h2>Choose your fighter <small class="hint">← → to browse</small></h2>
+        <div id="roster" class="roster"></div>
+        <section id="fighter" class="fighter"></section>
       </div>
     </div>
 

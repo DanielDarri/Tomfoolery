@@ -8,6 +8,7 @@ import { AIController } from './ai.js';
 import { Effects } from './effects.js';
 import { Abilities, resetAbilities, ultActive, SLOTS } from './abilities.js';
 import { sfx, initAudio } from './audio.js';
+import { skinsFor, getSkin } from './skins.js';
 import { EYE, HEAD_Y, RADIUS, rayVsEntity, resolveCircle, groundHeight, blockedAt, sizeOf } from './physics.js';
 
 // ---------------------------------------------------------------- setup
@@ -80,7 +81,6 @@ const ai = new AIController(enemy);
 
 // ---------------------------------------------------------------- practice mode
 let mode = 'duel'; // 'duel' | 'practice'
-const DUMMY_HP = 500;
 const dummies = [];
 let lastDummy = null;
 const practice = { combo: 0, comboStart: 0, lastHit: -99, best: 0 };
@@ -97,7 +97,7 @@ function makeDummy(home) {
 function resetDummy(d) {
   d.pos.copy(d.home);
   d.vel.set(0, 0, 0);
-  d.maxHealth = d.health = DUMMY_HP;
+  d.maxHealth = d.health = +settings.dummyHp || 500;
   d.alive = true;
   resetAbilities(d, false);
   d.model.reset();
@@ -129,27 +129,65 @@ for (const s of SLOTS) {
   abEls[s] = { el, cd: el.querySelector('.cd'), ico: el.querySelector('.ico'), num: el.querySelector('.num'), nm: el.querySelector('.nm') };
 }
 
-const settings = { playerWeapon: 'sword', aiWeapon: 'random', difficulty: 'normal', sens: 1, assist: 'off' };
+const settings = {
+  playerWeapon: 'sword', aiWeapon: 'random', difficulty: 'normal', sens: 1, assist: 'off',
+  dummyHp: 500, practiceUlt: 'fast', skins: {},
+};
 try { Object.assign(settings, JSON.parse(localStorage.getItem('arena-duel-settings') || '{}')); } catch {}
+if (!settings.skins || typeof settings.skins !== 'object') settings.skins = {};
+const skinOf = (weaponId) => getSkin(weaponId, settings.skins[weaponId]);
 function saveSettings() {
   try { localStorage.setItem('arena-duel-settings', JSON.stringify(settings)); } catch {}
 }
 
 const KEY_LABEL = { shift: 'SHIFT', e: 'E', q: 'Q' };
+const keyLabel = (w, slot) => (w.keys && w.keys[slot]) || KEY_LABEL[slot];
+const PRACTICE_ULT = { normal: 1, fast: 8, infinite: 1 };
 const WEAPON_IDS = Object.keys(WEAPONS);
 if (!WEAPONS[settings.playerWeapon]) settings.playerWeapon = 'sword';
 if (settings.aiWeapon !== 'random' && !WEAPONS[settings.aiWeapon]) settings.aiWeapon = 'random';
 
+// ---------------------------------------------------------------- menu screens
+let screen = 'home'; // 'home' | 'play' | 'practice' | 'customize'
+let custWeapon = settings.playerWeapon; // fighter shown in Customize
+
+function showScreen(name) {
+  screen = name;
+  for (const s of ['home', 'play', 'practice', 'customize']) $(`scr-${s}`).classList.toggle('hidden', s !== name);
+  ui.menu.classList.toggle('cust', name === 'customize');
+  if (name === 'play' || name === 'practice') $(`scr-${name}`).querySelector('.picker-slot').append($('picker'));
+  if (name === 'customize') custWeapon = settings.playerWeapon;
+  refreshMenu();
+}
+
+function segButtons(host, options, key) {
+  for (const [val, label] of options) {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.dataset.val = val;
+    b.onclick = () => { settings[key] = val; refreshMenu(); };
+    host.append(b);
+  }
+}
+
 function buildMenu() {
   const roster = $('roster');
+  const custRoster = $('cust-roster');
   for (const w of Object.values(WEAPONS)) {
     const el = document.createElement('button');
     el.className = 'tile';
     el.dataset.id = w.id;
     el.style.setProperty('--c', w.color);
-    el.innerHTML = `<div class="tile-icon">${w.icon}</div><div class="tile-name">${w.name}</div><div class="tile-role">${w.role}</div>`;
+    el.innerHTML = `<div class="tile-icon">${w.icon}</div><div class="tile-name">${w.name}</div><div class="tile-role">${w.role}</div><div class="tile-skin"></div>`;
     el.onclick = () => { settings.playerWeapon = w.id; refreshMenu(); };
     roster.append(el);
+    const c = document.createElement('button');
+    c.className = 'tile';
+    c.dataset.id = w.id;
+    c.style.setProperty('--c', w.color);
+    c.innerHTML = `<div class="tile-icon">${w.icon}</div><div class="tile-name">${w.name}</div><div class="tile-skin"></div>`;
+    c.onclick = () => { custWeapon = w.id; refreshMenu(); };
+    custRoster.append(c);
   }
   const opp = $('ai-weapon');
   for (const [val, icon, label, color] of [['random', '🎲', 'Random', '#8b93b8'], ...Object.values(WEAPONS).map((w) => [w.id, w.icon, w.name, w.color])]) {
@@ -160,32 +198,47 @@ function buildMenu() {
     b.onclick = () => { settings.aiWeapon = val; refreshMenu(); };
     opp.append(b);
   }
-  const diff = $('difficulty');
-  for (const [val, label] of [['easy', 'Easy'], ['normal', 'Normal'], ['hard', 'Hard']]) {
-    const b = document.createElement('button');
-    b.textContent = label;
-    b.dataset.val = val;
-    b.onclick = () => { settings.difficulty = val; refreshMenu(); };
-    diff.append(b);
-  }
-  const assist = $('assist');
-  for (const [val, label] of [['off', 'Off'], ['light', 'Light'], ['strong', 'Strong']]) {
-    const b = document.createElement('button');
-    b.textContent = label;
-    b.dataset.val = val;
-    b.onclick = () => { settings.assist = val; refreshMenu(); };
-    assist.append(b);
-  }
+  segButtons($('difficulty'), [['easy', 'Easy'], ['normal', 'Normal'], ['hard', 'Hard']], 'difficulty');
+  segButtons($('assist'), [['off', 'Off'], ['light', 'Light'], ['strong', 'Strong']], 'assist');
+  segButtons($('dummy-hp'), [[250, '250'], [500, '500'], [1000, '1000'], [2000, '2000']], 'dummyHp');
+  segButtons($('practice-ult'), [['normal', 'Normal'], ['fast', 'Fast ×8'], ['infinite', 'Always full']], 'practiceUlt');
   const sens = $('sens');
   sens.value = settings.sens;
   sens.oninput = () => { settings.sens = +sens.value; refreshMenu(); };
+
+  document.querySelectorAll('[data-go]').forEach((b) => { b.onclick = () => { initAudio(); sfx.beep(false); showScreen(b.dataset.go); }; });
+  document.querySelectorAll('#menu .back').forEach((b) => { b.onclick = () => showScreen('home'); });
+
   addEventListener('keydown', (e) => {
-    if (state !== 'menu' || (e.code !== 'ArrowLeft' && e.code !== 'ArrowRight')) return;
-    const i = WEAPON_IDS.indexOf(settings.playerWeapon) + (e.code === 'ArrowRight' ? 1 : -1);
-    settings.playerWeapon = WEAPON_IDS[(i + WEAPON_IDS.length) % WEAPON_IDS.length];
+    if (state !== 'menu') return;
+    if (e.code === 'Escape' && screen !== 'home') { showScreen('home'); return; }
+    if (e.code !== 'ArrowLeft' && e.code !== 'ArrowRight') return;
+    const step = e.code === 'ArrowRight' ? 1 : -1;
+    const cycle = (id) => WEAPON_IDS[(WEAPON_IDS.indexOf(id) + step + WEAPON_IDS.length) % WEAPON_IDS.length];
+    if (screen === 'customize') custWeapon = cycle(custWeapon);
+    else if (screen === 'play' || screen === 'practice') settings.playerWeapon = cycle(settings.playerWeapon);
+    else return;
     refreshMenu();
   });
   refreshMenu();
+}
+
+function renderSkins() {
+  const host = $('skin-list');
+  const w = WEAPONS[custWeapon];
+  const equipped = skinOf(custWeapon).id;
+  host.innerHTML = '';
+  for (const sk of skinsFor(custWeapon)) {
+    const b = document.createElement('button');
+    b.className = 'skin' + (sk.id === equipped ? ' equipped' : '') + (sk.id !== 'default' ? ' festive' : '');
+    b.innerHTML = `<div class="skin-ico">${sk.icon}</div>
+      <div class="skin-text"><b>${sk.name}</b><p>${sk.desc}</p></div>
+      <div class="skin-tag">${sk.id === equipped ? 'EQUIPPED' : 'EQUIP'}</div>`;
+    b.onclick = () => { settings.skins[custWeapon] = sk.id; refreshMenu(); };
+    host.append(b);
+  }
+  const sk = skinOf(custWeapon);
+  $('preview-label').innerHTML = `<span>${w.icon} ${w.name.toUpperCase()}</span><b>${sk.name}</b>`;
 }
 
 let shownFighter = null;
@@ -199,7 +252,7 @@ function renderFighter(w) {
     const a = w.abilities[s];
     const cd = s === 'q' ? 'ULTIMATE' : `${a.cd}s`;
     return `<div class="ability${s === 'q' ? ' ult' : ''}">
-      <div class="ability-icon">${a.icon}<kbd>${KEY_LABEL[s]}</kbd></div>
+      <div class="ability-icon">${a.icon}<kbd>${keyLabel(w, s)}</kbd></div>
       <div class="ability-text"><div class="ability-top"><b>${a.name}</b><small>${cd}</small></div><p>${a.desc}</p></div>
     </div>`;
   }).join('');
@@ -224,6 +277,14 @@ function renderFighter(w) {
 
 function refreshMenu() {
   document.querySelectorAll('#roster .tile').forEach((c) => c.classList.toggle('selected', c.dataset.id === settings.playerWeapon));
+  document.querySelectorAll('#cust-roster .tile').forEach((c) => c.classList.toggle('selected', c.dataset.id === custWeapon));
+  document.querySelectorAll('.tile .tile-skin').forEach((el) => {
+    const sk = skinOf(el.parentElement.dataset.id);
+    el.textContent = sk.id === 'default' ? '' : sk.icon;
+    el.title = sk.name;
+  });
+  document.querySelectorAll('#dummy-hp button').forEach((b) => b.classList.toggle('active', +b.dataset.val === +settings.dummyHp));
+  document.querySelectorAll('#practice-ult button').forEach((b) => b.classList.toggle('active', b.dataset.val === settings.practiceUlt));
   document.querySelectorAll('#ai-weapon button').forEach((b) => b.classList.toggle('active', b.dataset.val === settings.aiWeapon));
   document.querySelectorAll('#difficulty button').forEach((b) => b.classList.toggle('active', b.dataset.val === settings.difficulty));
   document.querySelectorAll('#assist button').forEach((b) => b.classList.toggle('active', b.dataset.val === settings.assist));
@@ -232,8 +293,21 @@ function refreshMenu() {
     shownFighter = settings.playerWeapon;
     renderFighter(WEAPONS[shownFighter]);
   }
+  if (screen === 'customize') renderSkins();
+  if (!ui.menu.classList.contains('hidden')) previewFighter(screen === 'customize' ? custWeapon : settings.playerWeapon);
   saveSettings();
 }
+/** The character standing in the menu backdrop shows the selected fighter in its equipped skin. */
+let previewId = null, previewSkin = null;
+function previewFighter(id) {
+  const sk = skinOf(id);
+  if (previewId === id && previewSkin === sk) return;
+  previewId = id; previewSkin = sk;
+  enemy.weapon = WEAPONS[id];
+  enemy.model.setSkin(sk);
+  enemy.model.setWeapon(id);
+}
+
 buildMenu();
 
 let centerT = 0;
@@ -272,7 +346,14 @@ let triggerT = 0;
 let mouseDown = false, rightDown = false, triggerQueued = false, rightQueued = false, jumpQueued = false;
 let devLock = false; // dev-only: lets automated tests act without pointer lock
 const isLocked = () => devLock || document.pointerLockElement === canvas;
-const ABILITY_KEYS = { ShiftLeft: 'shift', ShiftRight: 'shift', KeyE: 'e', KeyQ: 'q' };
+/** Which ability slot a key triggers for this fighter (the Bat has his second ability on R). */
+function abilitySlotFor(w, code) {
+  for (const s of SLOTS) {
+    const k = keyLabel(w, s);
+    if (k === 'SHIFT' ? code === 'ShiftLeft' || code === 'ShiftRight' : code === `Key${k}`) return s;
+  }
+  return null;
+}
 
 function lockPointer() {
   try {
@@ -289,12 +370,12 @@ addEventListener('keydown', (e) => {
   if (e.code === FIRE_KEY) triggerQueued = true;
   if (e.code === ALT_KEY) rightQueued = true;
   if (state !== 'playing') return;
-  if (e.code === 'KeyR') { player.dumpLeft = 0; startReload(player); }
+  const slot = abilitySlotFor(player.weapon, e.code);
+  if (e.code === 'KeyR' && !slot) { player.dumpLeft = 0; startReload(player); }
   if (mode === 'practice' && /^Digit[1-9]$/.test(e.code)) {
     const id = Object.keys(WEAPONS)[+e.code.slice(5) - 1];
     if (id) switchPlayerWeapon(id);
   }
-  const slot = ABILITY_KEYS[e.code];
   if (slot && player.alive) abilities.use(player, slot, { dir: playerMoveDir(true) });
 });
 addEventListener('keyup', (e) => { keys[e.code] = false; });
@@ -400,12 +481,19 @@ function toMenu() {
   ui.hud.classList.add('hidden');
   ui.menu.classList.remove('hidden');
   laser.visible = false;
+  // put the backdrop character back on its feet at the preview spot
+  resetEntity(enemy, settings.playerWeapon, MENU_SPOT, 0);
+  enemy.model.reset();
+  previewId = null;
+  showScreen('home');
   abilities.clear();
   enemy.model.setStatus({});
   hideCenter();
   setMode('duel');
   clearDmgNumbers();
 }
+
+const MENU_SPOT = new THREE.Vector3(0, 0, 6);
 
 function setMode(m) {
   mode = m;
@@ -439,7 +527,8 @@ function startPractice() {
   ui.enemyWeapon.textContent = '🎯 Training dummy';
   state = 'playing';
   wasUltReady = true;
-  showCenter('PRACTICE', `Dummies can't die · 1–${WEAPON_IDS.length} switch fighter · Ult charges fast`, 'fight', 2.5);
+  const ultTxt = { normal: 'Normal ult charge', fast: 'Ult charges fast', infinite: 'Ult always full' }[settings.practiceUlt] || '';
+  showCenter('PRACTICE', `Dummies can't die · 1–${WEAPON_IDS.length} switch fighter · ${ultTxt}`, 'fight', 2.5);
 }
 
 /** Practice only: swap fighter on the spot. */
@@ -459,12 +548,13 @@ function switchPlayerWeapon(id) {
 }
 
 function applyPlayerWeaponUI() {
-  viewModel.set(player.weapon.id);
+  viewModel.set(player.weapon.id, skinOf(player.weapon.id));
   ui.crosshair.className = player.weapon.type === 'melee' ? 'melee' : player.weapon.id;
   for (const s of SLOTS) {
     const a = player.weapon.abilities[s];
     abEls[s].ico.textContent = a.icon;
     abEls[s].nm.textContent = a.name;
+    abEls[s].el.querySelector('kbd').textContent = keyLabel(player.weapon, s);
   }
   ui.weaponName.textContent = `${player.weapon.icon} ${player.weapon.name.toUpperCase()}`;
 }
@@ -510,8 +600,9 @@ function startRound() {
   player.scopeAmt = 0;
   player.deathT = 0;
   enemy.model.reset();
+  enemy.model.setSkin(skinOf(enemy.weapon.id));
   enemy.model.setWeapon(enemy.weapon.id);
-  viewModel.set(player.weapon.id);
+  previewId = null;
   ai.reset(DIFFICULTY[settings.difficulty]);
   pending = [];
   effects.clear();
@@ -565,7 +656,41 @@ function moveEntity(ent, wishX, wishZ, speed, wantJump, dt) {
   const f = ent.force;
   if (f) {
     f.t -= dt;
-    if (f.type === 'grapple') {
+    if (f.type === 'rewind') {
+      // fly back along the recorded path, ignoring collisions and gravity
+      const k = Math.min(1, 1 - Math.max(0, f.t) / f.dur) * (f.path.length - 1);
+      const i = Math.min(f.path.length - 2, Math.floor(k));
+      const a = f.path[Math.max(0, i)], b = f.path[Math.min(f.path.length - 1, i + 1)], u = k - Math.max(0, i);
+      ent.pos.set(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u, a.z + (b.z - a.z) * u);
+      ent.vel.set(0, 0, 0);
+      if (f.t <= 0) {
+        ent.force = null;
+        const last = f.path[f.path.length - 1];
+        ent.pos.set(last.x, last.y, last.z);
+        ent.grounded = false;
+        f.onEnd();
+      }
+      return;
+    }
+    if (f.type === 'lunge') {
+      // Home Run: rush to the target, then hit
+      const tg = f.target;
+      const dx = tg.pos.x - ent.pos.x, dz = tg.pos.z - ent.pos.z;
+      const d = Math.hypot(dx, dz);
+      const stop = RADIUS * (sizeOf(tg) + sizeOf(ent)) + 0.5;
+      if (d <= stop + 0.05 || f.t <= 0 || !tg.alive) {
+        ent.force = null;
+        ent.vel.x *= 0.2;
+        ent.vel.z *= 0.2;
+        f.onArrive(d <= stop + 0.6 && Math.abs(tg.pos.y - ent.pos.y) < 2);
+      } else {
+        const sp = Math.min(30, (d - stop) / Math.max(dt, 1e-3));
+        ent.vel.x = (dx / d) * sp;
+        ent.vel.z = (dz / d) * sp;
+        if (tg.pos.y - ent.pos.y > 0.6 && ent.grounded) { ent.vel.y = JUMP_VEL; ent.grounded = false; }
+        ent.yaw = Math.atan2(-dx, -dz);
+      }
+    } else if (f.type === 'grapple') {
       const dx = f.point.x - ent.pos.x, dy = f.point.y - ent.pos.y, dz = f.point.z - ent.pos.z;
       const d = Math.hypot(dx, dy, dz);
       if (d < 1.2 || f.t <= 0) {
@@ -727,8 +852,8 @@ const abilities = new Abilities({
   scene, effects, player, enemy,
   opponents: opponentsOf,
   entities: allEntities,
-  ultMult: () => (mode === 'practice' ? 8 : 1),
-  applyDamage: (t, dmg, a, head) => applyDamage(t, dmg, a, head),
+  ultMult: () => (mode === 'practice' ? PRACTICE_ULT[settings.practiceUlt] || 8 : 1),
+  applyDamage: (t, dmg, a, head, crit) => applyDamage(t, dmg, a, head, crit),
   worldHit, clearLine,
   aimRay(ent, o, d) {
     if (ent === player) {
@@ -755,8 +880,9 @@ function addUlt(ent, amount) {
   if (!ultActive(ent)) ent.ult = Math.min(100, ent.ult + amount);
 }
 
-function applyDamage(target, dmg, attacker, head) {
+function applyDamage(target, dmg, attacker, head, crit = false) {
   if (!target.alive || state !== 'playing') return;
+  if (target.force && target.force.type === 'rewind') return; // untouchable while rewinding
   if (target.juggT > 0) dmg *= 0.5;
   let rem = dmg;
   if (target.shield > 0) {
@@ -772,10 +898,10 @@ function applyDamage(target, dmg, attacker, head) {
 
   let killed = target.health <= 0;
   if (target !== player) {
-    showHitmarker(killed || head);
-    head ? sfx.headshot() : sfx.hitmark();
+    showHitmarker(killed || head || crit);
+    head || crit ? sfx.headshot() : sfx.hitmark();
     target.model.flash();
-    spawnDmgNumber(target, dmg, head);
+    spawnDmgNumber(target, dmg, head, crit);
   } else {
     hurtFlash = Math.min(1, hurtFlash + 0.3 + rem / 120);
     camKick += 0.02;
@@ -1314,6 +1440,7 @@ function statusList(ent) {
   if (ent.burnT > 0.05) s.push(['BURNING ' + fmt(ent.burnT), 'fire']);
   if (ent.breathT > 0.05) s.push(["DRAGON'S BREATH " + fmt(ent.breathT), 'ult']);
   if (ent.reconT > 0.05) s.push(['RECON ' + fmt(ent.reconT), 'cyan']);
+  if (ent.force && ent.force.type === 'rewind') s.push(['⏪ REWINDING', 'cyan']);
   return s;
 }
 const pill = ([t, c]) => `<span class="pill ${c}">${t}</span>`;
@@ -1372,7 +1499,8 @@ function updateHUD(dt) {
   if (mode === 'duel' && enemy.ult >= 100 && !ultActive(enemy)) eStatus.push(['ULT READY', 'warn']);
   ui.enemyStatus.innerHTML = eStatus.map(pill).join('');
 
-  ui.tint.className = player.deflectT > 0 ? 'cyan' : ultActive(player) ? 'ult' : player.shield > 0 ? 'gold' : player.stunT > 0 ? 'stun' : '';
+  const rewinding = player.force && player.force.type === 'rewind';
+  ui.tint.className = player.deflectT > 0 || rewinding ? 'cyan' : ultActive(player) ? 'ult' : player.shield > 0 ? 'gold' : player.stunT > 0 ? 'stun' : '';
 
   ui.scope.classList.toggle('show', player.scopeAmt > 0.6);
   ui.crosshair.style.opacity = player.scopeAmt > 0.3 || !player.alive ? 0 : 1;
@@ -1406,6 +1534,7 @@ function update(dt) {
       showCenter('FIGHT!', '', 'fight', 0.8);
     }
   } else if (state === 'playing' && mode === 'practice') {
+    if (settings.practiceUlt === 'infinite' && !ultActive(player)) player.ult = 100;
     updatePlayer(dt, true);
     updateDummies(dt);
     updateMelee(dt);
@@ -1455,11 +1584,11 @@ function updateDummies(dt) {
 
 const dmgNums = [];
 const _p = new THREE.Vector3();
-function spawnDmgNumber(target, amount, head) {
+function spawnDmgNumber(target, amount, head, crit) {
   if (amount < 0.5) return;
   const el = document.createElement('div');
-  el.className = 'dmg' + (head ? ' head' : target.burnT > 0 && amount <= 4 ? ' burn' : '');
-  el.textContent = Math.round(amount);
+  el.className = 'dmg' + (crit ? ' crit' : head ? ' head' : target.burnT > 0 && amount <= 4 ? ' burn' : '');
+  el.textContent = crit ? `CRIT ${Math.round(amount)}` : Math.round(amount);
   ui.dmgLayer.append(el);
   dmgNums.push({ el, t: 0, pos: new THREE.Vector3(target.pos.x + (Math.random() - 0.5) * 0.7, target.pos.y + 2.05, target.pos.z + (Math.random() - 0.5) * 0.7) });
 }
@@ -1490,15 +1619,35 @@ function updateAI_idle() {
 // ---------------------------------------------------------------- loop
 let last = performance.now();
 let menuT = 0;
+const camLook = new THREE.Vector3();
+let custT = 0;
+// key light on the fighter in the Customize preview
+const previewLight = new THREE.PointLight(0xfff4e8, 0, 12, 1.6);
+previewLight.position.set(-1.6, 2.6, 3.4);
+scene.add(previewLight);
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
 
   if (state === 'menu') {
-    menuT += dt * 0.12;
-    camera.position.set(Math.sin(menuT) * 24, 11, Math.cos(menuT) * 24);
-    camera.lookAt(0, 0, 0);
+    if (screen === 'customize') {
+      // close-up turntable of the fighter, framed in the right half of the screen
+      custT += dt;
+      enemy.yaw = Math.sin(custT * 0.6) * 0.75; // sway, so you mostly see the front
+      const wide = innerWidth > 900;
+      _a.set(MENU_SPOT.x, 1.25, MENU_SPOT.z - (wide ? 3.6 : 4.6));
+      camera.position.lerp(_a, 1 - Math.exp(-dt * 5));
+      camLook.lerp(_b.set(MENU_SPOT.x + (wide ? 1.15 : 0), 1.0, MENU_SPOT.z), 1 - Math.exp(-dt * 5));
+    } else {
+      menuT += dt * 0.12;
+      enemy.yaw += (0 - wrapAng(enemy.yaw)) * Math.min(1, dt * 3);
+      _a.set(Math.sin(menuT) * 24, 11, Math.cos(menuT) * 24);
+      camera.position.lerp(_a, 1 - Math.exp(-dt * 3));
+      camLook.lerp(_b.set(0, 0, 0), 1 - Math.exp(-dt * 3));
+    }
+    camera.lookAt(camLook);
+    previewLight.intensity += ((screen === 'customize' ? 30 : 0) - previewLight.intensity) * Math.min(1, dt * 4);
     if (camera.fov !== 75) { camera.fov = 75; camera.updateProjectionMatrix(); }
     updateEnemyVisual(dt);
   } else if (state !== 'paused' && state !== 'matchEnd') {
@@ -1514,8 +1663,10 @@ function frame(now) {
 }
 
 // initial pose for the menu backdrop
-resetEntity(enemy, 'sword', new THREE.Vector3(0, 0, 6), 0);
-enemy.model.setWeapon('sword');
+resetEntity(enemy, settings.playerWeapon, MENU_SPOT, 0);
+camera.position.set(0, 11, 24);
+previewId = null;
+refreshMenu();
 requestAnimationFrame(frame);
 
 if (import.meta.env.DEV) {

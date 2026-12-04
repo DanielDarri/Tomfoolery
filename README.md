@@ -11,6 +11,16 @@ npm run dev
 
 Then open the URL Vite prints (usually http://localhost:5173).
 
+## Menu
+
+The title screen has three options, each with its own settings:
+
+- **Play**: pick your fighter, the opponent (or random) and the difficulty, then start a first-to-3 duel.
+- **Practice**: pick your fighter, dummy health (250–2000) and ultimate charge (Normal / Fast ×8 / Always full).
+- **Customize**: equip skins per fighter with a live 3D preview, and set mouse sensitivity and aim assist.
+
+`Esc` or **Back** returns to the title screen; `←` `→` browse fighters.
+
 ## Weapons
 
 | Weapon | Health | Speed | Notes |
@@ -20,6 +30,7 @@ Then open the URL Vite prints (usually http://localhost:5173).
 | Pistol | 250 | +15% | 16 damage per bullet (32 headshot), 24-round mag, **right-click Fan Fire** dumps the whole mag, very high fire rate, hold to fire |
 | Sniper | 200 | -15% | 80 body damage, headshot is always a one-shot kill, right-click to scope |
 | Hammer | 400 | +15% | 90 damage overhead slam, slow swings |
+| Bat | 300 | +25% | 70 damage melee. His second ability is on **R** instead of E |
 | Shotgun | 600 | -10% | Large (1.25x size and hitbox). LMB blast: 10 pellets x 15, full damage to 5m, down to 25% at 16m. RMB choke shot: 6 tight pellets x 10, no falloff to 20m. 6 shells |
 
 ## Abilities
@@ -32,14 +43,29 @@ Shift and E are on cooldowns. Q is the ultimate: it charges over time and from d
 | Fists  | **Rocket Punch** (6s): charge forward, 45 dmg + knockback + stun | **Iron Skin** (10s): 120 HP shield for 4s | **Meteor Slam**: leap to where you aim, 70 dmg + 1.5s stun in 5.5m |
 | Pistol | **Combat Roll** (4s): roll and instantly reload | **Flashbang** (9s): blind + 1.3s stun + 35 dmg in 5.5m | **Deadeye**: 5s of infinite ammo, +50% fire rate, lock-on near crosshair |
 | Hammer | **Shockwave** (6s): ground slam in front, 40 dmg + knockback + short stun | **Fire Wave** (9s): 3m-wide wall of fire rolls 20m forward, 30 dmg + 24 burn over 3s | **Juggernaut**: 7s stun/knockback immunity, 50% damage reduction, +30% speed, swings hit all around |
-| Shotgun | **Chain Hook** (7s): 22m hook, 20 dmg and yanks the enemy to you | **Patch Up** (14s): instantly heal 300 HP | **Dragon's Breath**: 6s of no reloading, 40% faster pumps, every hit sets the target on fire |
+| Shotgun | **Chain Hook** (7s): 22m hook, 20 dmg and yanks the enemy to you | **Patch Up** (16s): instantly heal 150 HP | **Dragon's Breath**: 6s of no reloading, 40% faster pumps, every hit sets the target on fire |
+| Bat | **Boomerang** (6s): flies 18m where you aim and comes back, 35 dmg each way | **Home Run** (8s, on **R**): dash to the nearest enemy within 5m, 130 crit dmg + knockback + stun | **Rewind**: fly back along your last 4 seconds and restore the health you had then; untouchable while rewinding |
 | Sniper | **Grapple** (7s): zip to the surface you aim at (30m) | **Recon Pulse** (12s): see the enemy through walls for 6s | **Railgun**: 8s of wall-piercing shots, faster bolt, enemy revealed |
 
 The AI uses its abilities too. On Normal/Hard it also waits out your Deflect instead of shooting into it.
 
 ## Practice range
 
-Hit **🎯 Practice Range** in the menu for a training ground with 8 dummies (close, mid, far sniper lane, one on a platform, one behind a wall). Dummies can't die: when "killed" their HP resets, and after 3s without damage they heal and return to their spot. Damage numbers float over hits, the top-left panel tracks combo damage and DPS, keys **1–6** switch fighter on the spot, and your ultimate charges 8x faster.
+Hit **🎯 Practice Range** in the menu for a training ground with 8 dummies (close, mid, far sniper lane, one on a platform, one behind a wall). Dummies can't die: when "killed" their HP resets, and after 3s without damage they heal and return to their spot. Damage numbers float over hits, the top-left panel tracks combo damage and DPS, keys **1–7** switch fighter on the spot, and your ultimate charges 8x faster by default (configurable in the Practice screen).
+
+## Christmas skins
+
+Every fighter has a unique Christmas skin (Customize screen). It changes the outfit, the weapon and your first-person hands, and the AI wears your pick for that fighter too.
+
+| Fighter | Skin |
+|---------|------|
+| Sword | Candy Cane Elf: elf hat and ears, candy-cane blade with holly |
+| Fists | Gingerbread Brawler: icing and gumdrop buttons, gingerbread gloves |
+| Pistol | Nutcracker: shako hat, beard, gold braid, red-and-gold pistol |
+| Sniper | Frosty: top hat, carrot nose, scarf, ice rifle with icicles |
+| Hammer | Santa Claus: Santa hat and beard, red mallet with a pompom |
+| Shotgun | Rudolph: antlers, glowing red nose, gift-wrapped shotgun with a bow |
+| Bat | Tannenbaum: Christmas tree with baubles and a star, Yule-log bat |
 
 ## Controls
 

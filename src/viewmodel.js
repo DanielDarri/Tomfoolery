@@ -1,5 +1,34 @@
 import * as THREE from 'three';
-import { makeSword, makePistol, makeSniper, makeFist, makeHand, makeHammer, makeShotgun } from './weaponModels.js';
+import { makeWeapon, makeFist, makeHand } from './weaponModels.js';
+import { DEFAULT_SKIN } from './skins.js';
+
+/** First-person model for a weapon in a given skin: weapon + hands in the skin's sleeves. */
+function buildModel(id, skin) {
+  const ws = skin.weapon, sl = skin.sleeve, cf = skin.cuff;
+  if (id === 'fists') {
+    const g = new THREE.Group();
+    const r = makeFist(true, ws, sl, cf), l = makeFist(true, ws, sl, cf);
+    g.add(r, l);
+    g.userData.fists = [r, l];
+    return g;
+  }
+  const m = makeWeapon(id, ws);
+  if (id === 'shotgun') {
+    m.scale.setScalar(0.72);
+    const h = makeHand(sl, cf); h.position.set(0, -0.02, 0.06);
+    m.add(h);
+    const lh = makeHand(sl, cf); // left hand rides on the pump
+    lh.rotation.x = -Math.PI / 2; // pump mesh is a Z-rotated cylinder; undo that for the hand
+    lh.position.set(-0.02, 0, 0.04);
+    m.userData.pump.add(lh);
+  } else {
+    const h = makeHand(sl, cf);
+    if (id === 'sniper') h.position.set(0, -0.02, 0.03);
+    if (id === 'hammer') h.position.set(0, 0, 0.02);
+    m.add(h);
+  }
+  return m;
+}
 
 const easeOut = (t) => 1 - Math.pow(1 - t, 3);
 const easeInOut = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
@@ -24,35 +53,12 @@ export class ViewModel {
     this.root = new THREE.Group();
     this.scene.add(this.root);
 
-    const sword = makeSword();
-    const swordHand = makeHand();
-    sword.add(swordHand);
-    const pistol = makePistol();
-    pistol.add(makeHand());
-    const sniper = makeSniper();
-    const sh = makeHand(); sh.position.set(0, -0.02, 0.03);
-    sniper.add(sh);
-    const hammer = makeHammer();
-    const hh = makeHand(); hh.position.set(0, 0, 0.02);
-    hammer.add(hh);
-    const shotgun = makeShotgun();
-    shotgun.scale.setScalar(0.72);
-    const sgh = makeHand(); sgh.position.set(0, -0.02, 0.06);
-    shotgun.add(sgh);
-    const sgl = makeHand(); // left hand rides on the pump
-    sgl.rotation.x = -Math.PI / 2; // pump mesh is a Z-rotated cylinder; undo that for the hand
-    sgl.position.set(-0.02, 0, 0.04);
-    shotgun.userData.pump.add(sgl);
-    const fists = new THREE.Group();
-    this.fistR = makeFist(true);
-    this.fistL = makeFist(true);
-    fists.add(this.fistR, this.fistL);
-
-    this.models = { sword, pistol, sniper, fists, hammer, shotgun };
-    for (const m of Object.values(this.models)) { m.visible = false; this.root.add(m); }
+    this.cache = {}; // `${weapon}:${skin}` -> model, built on first use
+    this.model = null;
 
     this.base = {
       sword: { p: [0.34, -0.42, -0.62], r: [1.0, 0.25, 0] },
+      bat: { p: [0.34, -0.44, -0.58], r: [1.05, 0.25, 0] },
       hammer: { p: [0.36, -0.46, -0.6], r: [0.75, 0.2, 0.15] },
       shotgun: { p: [0.2, -0.21, -0.62], r: [0, 0.05, 0] },
       pistol: { p: [0.2, -0.2, -0.48], r: [0, 0, 0] },
@@ -73,8 +79,7 @@ export class ViewModel {
   }
 
   setGlow(hex) {
-    this.models.sword.userData.edge.color.set(hex);
-    this.models.hammer.userData.edge.color.set(hex);
+    this.model?.userData.edge?.color.set(hex);
   }
 
   resize(aspect) {
@@ -82,9 +87,17 @@ export class ViewModel {
     this.camera.updateProjectionMatrix();
   }
 
-  set(id) {
+  set(id, skin = DEFAULT_SKIN) {
+    const key = `${id}:${skin.id}`;
+    if (!this.cache[key]) {
+      this.cache[key] = buildModel(id, skin);
+      this.cache[key].visible = false;
+      this.root.add(this.cache[key]);
+    }
+    if (this.model) this.model.visible = false;
+    this.model = this.cache[key];
+    this.model.visible = true;
     this.current = id;
-    for (const [k, m] of Object.entries(this.models)) m.visible = k === id;
     this.attackT = 1;
     this.kick = 0;
   }
@@ -107,7 +120,7 @@ export class ViewModel {
   }
 
   getMuzzleWorld(out, worldCamera) {
-    const m = this.models[this.current];
+    const m = this.model;
     this.root.updateMatrixWorld(true);
     m.userData.muzzle.getWorldPosition(out);
     return worldCamera.localToWorld(out);
@@ -115,7 +128,7 @@ export class ViewModel {
 
   update(dt, o) {
     const id = this.current;
-    const m = this.models[id];
+    const m = this.model;
     if (!m) return;
     this.root.visible = o.visible && o.scopeAmt < 0.6;
 
@@ -132,8 +145,8 @@ export class ViewModel {
     const by = Math.abs(Math.cos(this.bobT)) * 0.02 * this.bobW;
     this.root.position.set(bx + this.swayX, -by + this.swayY, 0);
 
-    if (id === 'sword') {
-      const b = this.base.sword;
+    if (id === 'sword' || id === 'bat') {
+      const b = this.base[id];
       const k = swingCurve(this.attackT, 0.3);
       // deflect stance: blade held horizontally across the screen
       this.deflectW += ((o.deflect ? 1 : 0) - this.deflectW) * Math.min(1, dt * 18);
@@ -160,7 +173,7 @@ export class ViewModel {
       m.rotation.set(b.r[0] + 0.6 * up - 1.7 * slam, b.r[1] * (1 - slam), b.r[2] * (1 - slam));
     } else if (id === 'fists') {
       const t = performance.now() / 1000;
-      [this.fistR, this.fistL].forEach((f, i) => {
+      m.userData.fists.forEach((f, i) => {
         const s = i === 0 ? 1 : -1;
         const k = this.punchHand === i ? swingCurve(this.attackT, 0.35) : 0;
         const idle = Math.sin(t * 2 + i) * 0.008;

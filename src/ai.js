@@ -193,6 +193,14 @@ export class AIController {
           return { slot: 'e', target: t.pos.clone().addScaledVector(t.vel, (dist / 26) * d.lead) };
         }
         break;
+      case 'bat': {
+        // rewind when hurt, if 4 seconds ago was a lot healthier
+        const past = e.hist.length ? e.hist[0].h : 0;
+        if (ready('q') && e.health < e.maxHealth * 0.45 && past > e.health + 60 && roll()) return { slot: 'q' };
+        if (ready('e') && los && dist < 4.8 && dist > 1.6 && t.deflectT <= 0 && roll()) return { slot: 'e' };
+        if (ready('shift') && los && dist > 5 && dist < 18 && t.deflectT <= 0 && roll()) return { slot: 'shift' };
+        break;
+      }
       case 'shotgun':
         if (ready('e') && e.health < e.maxHealth * 0.45 && roll()) return { slot: 'e' };
         if (ready('q') && los && dist < 14 && roll()) return { slot: 'q' };

@@ -22,9 +22,9 @@
 
       <div id="top">
         <div class="score">
-          <span class="you">YOU <b id="score-p">0</b></span>
+          <span class="you"><i id="lbl-p">YOU</i> <b id="score-p">0</b></span>
           <span class="round" id="round-label">ROUND 1</span>
-          <span class="them"><b id="score-a">0</b> AI</span>
+          <span class="them"><b id="score-a">0</b> <i id="lbl-a">AI</i></span>
         </div>
         <div class="enemy">
           <div class="label"><span id="enemy-label">ENEMY</span><span id="enemy-weapon">Sword</span></div>
@@ -33,6 +33,7 @@
         </div>
       </div>
       <div id="feed"></div>
+      <div id="board" class="hidden"></div>
       <div id="dmg-layer"></div>
       <div id="practice-panel">
         <div class="pp-title">PRACTICE RANGE</div>
@@ -77,7 +78,7 @@
         <nav class="main-nav">
           <button class="nav-btn play" data-go="play">
             <span class="nb-ico">⚔️</span>
-            <span class="nb-txt"><b>PLAY</b><small>Duel the AI · first to 3 rounds</small></span>
+            <span class="nb-txt"><b>PLAY</b><small>1v1 Duel or Team Deathmatch</small></span>
             <span class="nb-arrow">›</span>
           </button>
           <button class="nav-btn practice" data-go="practice">
@@ -108,13 +109,20 @@
         <div class="panel menu-panel">
           <header class="scr-head">
             <button class="back" title="Back (Esc)">‹ BACK</button>
-            <div><h1 class="scr-title">PLAY</h1><p class="tag">Duel vs AI · first to 3 rounds</p></div>
+            <div><h1 class="scr-title">PLAY</h1><p class="tag" id="play-sub">Duel vs AI · first to 3 rounds</p></div>
+            <div id="play-mode" class="seg mode-seg"></div>
           </header>
           <div class="picker-slot"></div>
           <div class="row">
-            <div class="field">
+            <div class="field" id="duel-opts">
               <h2>Opponent</h2>
               <div id="ai-weapon" class="opp"></div>
+            </div>
+            <div class="field hidden" id="tdm-opts">
+              <h2>Team size <small class="hint">you + AI teammates vs AI</small></h2>
+              <div id="team-size" class="seg"></div>
+              <h2 class="sens-label">Kills to win</h2>
+              <div id="kill-limit" class="seg"></div>
             </div>
             <div class="field">
               <h2>Difficulty</h2>

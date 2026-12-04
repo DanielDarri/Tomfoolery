@@ -8,6 +8,7 @@ import { AIController } from './ai.js';
 import { Effects } from './effects.js';
 import { Abilities, resetAbilities, ultActive, SLOTS } from './abilities.js';
 import { sfx, initAudio } from './audio.js';
+import { NavGrid } from './nav.js';
 import { skinsFor, getSkin } from './skins.js';
 import { EYE, HEAD_Y, RADIUS, rayVsEntity, resolveCircle, groundHeight, blockedAt, sizeOf } from './physics.js';
 
@@ -30,28 +31,38 @@ const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.05, 3
 camera.rotation.order = 'YXZ';
 scene.add(camera);
 
-buildLights(scene);
+const sun = buildLights(scene);
 const duelArena = buildArena(scene, 'duel');
 const practiceArena = buildArena(scene, 'practice');
+const tdmArena = buildArena(scene, 'tdm');
 practiceArena.group.visible = false;
+tdmArena.group.visible = false;
 let arena = duelArena;
+let nav = null; // pathfinding grid for the big map, built on first use
 function useArena(a) {
   arena = a;
-  duelArena.group.visible = a === duelArena;
-  practiceArena.group.visible = a === practiceArena;
+  for (const x of [duelArena, practiceArena, tdmArena]) x.group.visible = x === a;
+  const big = a === tdmArena;
+  scene.fog.near = big ? 45 : 35;
+  scene.fog.far = big ? 150 : 90;
+  scene.background.set(big ? 0x121a30 : 0x0b0e1c);
+  scene.fog.color.copy(scene.background);
+  if (big && !nav) nav = new NavGrid(tdmArena.colliders, tdmArena.half);
 }
 const effects = new Effects(scene);
 const viewModel = new ViewModel();
 const raycaster = new THREE.Raycaster();
-const ARENA_HALF = 20.4;
-
-const laser = new THREE.Mesh(
-  new THREE.BoxGeometry(1, 1, 1),
-  new THREE.MeshBasicMaterial({ color: 0xff2030, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false }),
-);
-laser.visible = false;
-laser.renderOrder = 998;
-scene.add(laser);
+/** Sniper aim laser (one per bot). */
+function makeLaser() {
+  const l = new THREE.Mesh(
+    new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshBasicMaterial({ color: 0xff2030, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false }),
+  );
+  l.visible = false;
+  l.renderOrder = 998;
+  scene.add(l);
+  return l;
+}
 
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
@@ -71,13 +82,65 @@ function makeEntity() {
   return e;
 }
 const player = makeEntity();
+player.team = 0;
+player.name = 'You';
 player.scopeAmt = 0;
 player.moving = false;
 player.deathT = 0;
-const enemy = makeEntity();
+const enemy = makeEntity(); // the duel opponent (and the fighter in the menu backdrop)
+enemy.team = 1;
+enemy.name = 'AI';
 enemy.model = createCharacter(0xe0413b);
 scene.add(enemy.model.group);
-const ai = new AIController(enemy);
+enemy.ai = new AIController(enemy);
+enemy.laser = makeLaser();
+setupBot(enemy);
+const ai = enemy.ai;
+
+// ---------------------------------------------------------------- Team Deathmatch
+const TEAM = [
+  { name: 'BLUE', color: 0x3da5ff, css: '#3da5ff' },
+  { name: 'RED', color: 0xff4d5e, css: '#ff4d5e' },
+];
+const BOT_NAMES = ['Holly', 'Jingle', 'Frost', 'Comet', 'Blitzen', 'Dasher', 'Cupid', 'Vixen', 'Pepper', 'Sprout', 'Tinsel', 'Nutmeg', 'Sleet', 'Ivy', 'Cocoa'];
+const RESPAWN_TIME = 4, SPAWN_SHIELD = 1.5;
+const tdmBots = [];   // all bots in the current Team Deathmatch (both teams)
+const tdm = { score: [0, 0], limit: 20 };
+let lastFoe = null, lastFoeT = -99; // enemy shown in the top health bar (Team Deathmatch)
+
+/** Per-bot AI context: who it's fighting, line of sight, and a path around walls. */
+function setupBot(b) {
+  const eye = new THREE.Vector3();
+  b.target = null;
+  b.retargetT = 0;
+  b.path = null;
+  b.pathT = 0;
+  b.ctx = {
+    target: null,
+    los() {
+      const t = b.target;
+      eye.set(b.pos.x, b.pos.y + EYE * sizeOf(b), b.pos.z);
+      return canSee(eye, t, HEAD_Y * sizeOf(t)) || canSee(eye, t, 1.0);
+    },
+    nav: () => navDir(b),
+  };
+}
+
+function makeBot(i) {
+  const b = makeEntity();
+  b.model = createCharacter(0xe0413b);
+  b.model.group.visible = false;
+  scene.add(b.model.group);
+  b.ai = new AIController(b);
+  b.laser = makeLaser();
+  setupBot(b);
+  return b;
+}
+
+/** Bots in play for the current mode. */
+function activeBots() {
+  return mode === 'tdm' ? tdmBots : mode === 'duel' ? [enemy] : [];
+}
 
 // ---------------------------------------------------------------- practice mode
 let mode = 'duel'; // 'duel' | 'practice'
@@ -102,12 +165,19 @@ function resetDummy(d) {
   resetAbilities(d, false);
   d.model.reset();
 }
+const duelPair = [];
+function fighters() {
+  if (mode === 'tdm') return [player, ...tdmBots];
+  duelPair[0] = player; duelPair[1] = enemy;
+  return duelPair;
+}
 function opponentsOf(ent) {
-  if (ent === player) return mode === 'practice' ? dummies : [enemy];
-  return [player];
+  if (mode === 'practice') return ent === player ? dummies : [player];
+  if (mode !== 'tdm') return ent === player ? [enemy] : [player];
+  return fighters().filter((f) => f.team !== ent.team);
 }
 function allEntities() {
-  return mode === 'practice' ? [player, enemy, ...dummies] : [player, enemy];
+  return mode === 'practice' ? [player, enemy, ...dummies] : fighters();
 }
 
 // ---------------------------------------------------------------- UI
@@ -121,7 +191,7 @@ const ui = {
   hpText: $('hp-text'), hpFill: $('hp-fill'), shieldFill: $('shield-fill'), weaponName: $('weapon-name'), ammo: $('ammo'),
   center: $('center'), centerMain: $('center-main'), centerSub: $('center-sub'),
   lockHint: $('lock-hint'), endTitle: $('end-title'), endSub: $('end-sub'),
-  ppStats: $('pp-stats'), dmgLayer: $('dmg-layer'), enemyLabel: $('enemy-label'),
+  ppStats: $('pp-stats'), dmgLayer: $('dmg-layer'), enemyLabel: $('enemy-label'), enemyBox: document.querySelector('#top .enemy'),
 };
 const abEls = {};
 for (const s of SLOTS) {
@@ -132,6 +202,7 @@ for (const s of SLOTS) {
 const settings = {
   playerWeapon: 'sword', aiWeapon: 'random', difficulty: 'normal', sens: 1, assist: 'off',
   dummyHp: 500, practiceUlt: 'fast', skins: {},
+  playMode: 'duel', teamSize: 4, killLimit: 20,
 };
 try { Object.assign(settings, JSON.parse(localStorage.getItem('arena-duel-settings') || '{}')); } catch {}
 if (!settings.skins || typeof settings.skins !== 'object') settings.skins = {};
@@ -199,6 +270,9 @@ function buildMenu() {
     opp.append(b);
   }
   segButtons($('difficulty'), [['easy', 'Easy'], ['normal', 'Normal'], ['hard', 'Hard']], 'difficulty');
+  segButtons($('play-mode'), [['duel', '⚔️ Duel 1v1'], ['tdm', '🚩 Team Deathmatch']], 'playMode');
+  segButtons($('team-size'), [[2, '2v2'], [3, '3v3'], [4, '4v4'], [5, '5v5']], 'teamSize');
+  segButtons($('kill-limit'), [[10, '10'], [20, '20'], [30, '30'], [50, '50']], 'killLimit');
   segButtons($('assist'), [['off', 'Off'], ['light', 'Light'], ['strong', 'Strong']], 'assist');
   segButtons($('dummy-hp'), [[250, '250'], [500, '500'], [1000, '1000'], [2000, '2000']], 'dummyHp');
   segButtons($('practice-ult'), [['normal', 'Normal'], ['fast', 'Fast ×8'], ['infinite', 'Always full']], 'practiceUlt');
@@ -283,6 +357,16 @@ function refreshMenu() {
     el.textContent = sk.id === 'default' ? '' : sk.icon;
     el.title = sk.name;
   });
+  document.querySelectorAll('#play-mode button').forEach((b) => b.classList.toggle('active', b.dataset.val === settings.playMode));
+  document.querySelectorAll('#team-size button').forEach((b) => b.classList.toggle('active', +b.dataset.val === +settings.teamSize));
+  document.querySelectorAll('#kill-limit button').forEach((b) => b.classList.toggle('active', +b.dataset.val === +settings.killLimit));
+  const isTdm = settings.playMode === 'tdm';
+  $('duel-opts').classList.toggle('hidden', isTdm);
+  $('tdm-opts').classList.toggle('hidden', !isTdm);
+  $('start').textContent = isTdm ? 'START TEAM DEATHMATCH' : 'START MATCH';
+  $('play-sub').textContent = isTdm
+    ? `${settings.teamSize}v${settings.teamSize} with AI teammates · big map · first team to ${settings.killLimit} kills`
+    : 'Duel vs AI · first to 3 rounds';
   document.querySelectorAll('#dummy-hp button').forEach((b) => b.classList.toggle('active', +b.dataset.val === +settings.dummyHp));
   document.querySelectorAll('#practice-ult button').forEach((b) => b.classList.toggle('active', b.dataset.val === settings.practiceUlt));
   document.querySelectorAll('#ai-weapon button').forEach((b) => b.classList.toggle('active', b.dataset.val === settings.aiWeapon));
@@ -323,6 +407,11 @@ let hitT = 0;
 function showHitmarker(big) {
   ui.hitmarker.className = 'show' + (big ? ' kill' : '');
   hitT = big ? 0.3 : 0.12;
+}
+
+/** In Team Deathmatch, only show combat messages the player is part of. */
+function feedFor(actor, target, text, cls = '') {
+  if (mode !== 'tdm' || actor === player || target === player) feed(text, cls);
 }
 
 function feed(text, cls = '') {
@@ -369,7 +458,12 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Backquote') { e.preventDefault(); toggleAimbot(); }
   if (e.code === FIRE_KEY) triggerQueued = true;
   if (e.code === ALT_KEY) rightQueued = true;
+  if (e.code === 'Tab') { e.preventDefault(); if (mode === 'tdm' && state !== 'menu') showBoard(true); }
   if (state !== 'playing') return;
+  if (mode === 'tdm' && !player.alive && /^Digit[1-9]$/.test(e.code)) {
+    const id = WEAPON_IDS[+e.code.slice(5) - 1];
+    if (id) { settings.playerWeapon = id; feed(`NEXT LIFE: ${WEAPONS[id].icon} ${WEAPONS[id].name.toUpperCase()}`, 'good'); }
+  }
   const slot = abilitySlotFor(player.weapon, e.code);
   if (e.code === 'KeyR' && !slot) { player.dumpLeft = 0; startReload(player); }
   if (mode === 'practice' && /^Digit[1-9]$/.test(e.code)) {
@@ -378,7 +472,10 @@ addEventListener('keydown', (e) => {
   }
   if (slot && player.alive) abilities.use(player, slot, { dir: playerMoveDir(true) });
 });
-addEventListener('keyup', (e) => { keys[e.code] = false; });
+addEventListener('keyup', (e) => {
+  keys[e.code] = false;
+  if (e.code === 'Tab') showBoard(false);
+});
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; mouseDown = rightDown = false; });
 addEventListener('contextmenu', (e) => e.preventDefault());
 
@@ -413,11 +510,12 @@ document.addEventListener('pointerlockchange', () => {
   }
 });
 
+const startSelected = () => (settings.playMode === 'tdm' ? startTdm() : startMatch());
 $('start').onclick = () => {
   initAudio();
   ui.menu.classList.add('hidden');
   ui.hud.classList.remove('hidden');
-  startMatch();
+  startSelected();
   lockPointer();
 };
 $('practice').onclick = () => {
@@ -432,7 +530,7 @@ $('quit').onclick = () => toMenu();
 $('rematch').onclick = () => {
   ui.end.classList.add('hidden');
   ui.hud.classList.remove('hidden');
-  startMatch();
+  if (mode === 'tdm') startTdm(); else startMatch();
   lockPointer();
 };
 $('to-menu').onclick = () => toMenu();
@@ -480,7 +578,8 @@ function toMenu() {
   ui.end.classList.add('hidden');
   ui.hud.classList.add('hidden');
   ui.menu.classList.remove('hidden');
-  laser.visible = false;
+  hideLasers();
+  showBoard(false);
   // put the backdrop character back on its feet at the preview spot
   resetEntity(enemy, settings.playerWeapon, MENU_SPOT, 0);
   enemy.model.reset();
@@ -488,6 +587,7 @@ function toMenu() {
   showScreen('home');
   abilities.clear();
   enemy.model.setStatus({});
+  enemy.model.setTeam(null);
   hideCenter();
   setMode('duel');
   clearDmgNumbers();
@@ -498,10 +598,167 @@ const MENU_SPOT = new THREE.Vector3(0, 0, 6);
 function setMode(m) {
   mode = m;
   const p = m === 'practice';
-  useArena(p ? practiceArena : duelArena);
+  useArena(p ? practiceArena : m === 'tdm' ? tdmArena : duelArena);
   for (const d of dummies) d.model.group.visible = p;
-  enemy.model.group.visible = !p;
+  enemy.model.group.visible = m === 'duel';
+  for (const b of tdmBots) b.model.group.visible = m === 'tdm' && b.inMatch;
   ui.hud.classList.toggle('practice', p);
+  ui.hud.classList.toggle('tdm', m === 'tdm');
+  $('lbl-p').textContent = m === 'tdm' ? 'BLUE' : 'YOU';
+  $('lbl-a').textContent = m === 'tdm' ? 'RED' : 'AI';
+}
+
+function hideLasers() {
+  enemy.laser.visible = false;
+  for (const b of tdmBots) b.laser.visible = false;
+}
+
+// ---------------------------------------------------------------- Team Deathmatch flow
+function shuffled(a) {
+  a = a.slice();
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+}
+
+function teamStyle(ent) {
+  const t = TEAM[ent.team];
+  return { color: t.color, marker: ent.team === player.team ? 'ally' : 'enemy' };
+}
+
+function startTdm() {
+  const size = +settings.teamSize || 4;
+  const need = size * 2 - 1;
+  while (tdmBots.length < need) tdmBots.push(makeBot(tdmBots.length));
+  for (const b of tdmBots) { b.inMatch = false; b.model.group.visible = false; }
+  tdmBots.length = need;
+  // fighters: varied within each team where possible
+  const names = shuffled(BOT_NAMES);
+  const picks = [shuffled(WEAPON_IDS.filter((id) => id !== settings.playerWeapon)), shuffled(WEAPON_IDS)];
+  tdmBots.forEach((b, i) => {
+    b.team = i < size - 1 ? 0 : 1;
+    const k = b.team === 0 ? i : i - (size - 1);
+    b.botWeapon = picks[b.team][k % picks[b.team].length];
+    b.name = names[i % names.length];
+    b.inMatch = true;
+    b.kills = b.deaths = 0;
+    b.ult = 0;
+  });
+  setMode('tdm');
+  clearDmgNumbers();
+  tdm.score = [0, 0];
+  tdm.limit = +settings.killLimit || 20;
+  player.kills = player.deaths = 0;
+  player.ult = 0;
+  pending = [];
+  effects.clear();
+  abilities.clear();
+  hurtFlash = flashAmt = 0;
+  hideLasers();
+  lastFoe = null;
+  const d = DIFFICULTY[settings.difficulty];
+  for (const f of fighters()) f.alive = false; // so spawn picks don't use stale positions
+  spawnFighter(player, settings.playerWeapon, 0);
+  const slots = [1, 0];
+  for (const b of tdmBots) {
+    spawnFighter(b, b.botWeapon, slots[b.team]++);
+    b.ai.reset(d);
+    b.model.setTeam(teamStyle(b));
+  }
+  state = 'countdown';
+  stateT = 3;
+  lastBeep = 4;
+  wasUltReady = false;
+  applyPlayerWeaponUI();
+  updateScoreUI();
+}
+
+/**
+ * Put a fighter at one of its team's spawn points. slot: fixed spot for the match start,
+ * otherwise the spot farthest from living enemies.
+ */
+function spawnFighter(ent, weaponId, slot = null) {
+  const spots = tdmArena.teamSpawns[ent.team];
+  let best = spots[0], bestD = -1;
+  if (slot != null) best = spots[[3, 2, 4, 1, 5, 0, 6][slot % 7]];
+  else for (const sp of shuffled(spots)) {
+    let near = Infinity;
+    for (const o of fighters()) if (o.team !== ent.team && o.alive) near = Math.min(near, o.pos.distanceTo(sp));
+    if (near > bestD) { bestD = near; best = sp; }
+  }
+  const pos = best.clone();
+  pos.x += (Math.random() - 0.5) * 2;
+  resetEntity(ent, weaponId, pos, ent.team === 0 ? 0 : Math.PI);
+  ent.spawnT = SPAWN_SHIELD;
+  ent.respawnT = 0;
+  if (ent === player) {
+    player.scopeAmt = 0;
+    player.deathT = 0;
+    applyPlayerWeaponUI();
+  } else {
+    ent.model.reset();
+    ent.model.setSkin(skinOf(weaponId));
+    ent.model.setWeapon(weaponId);
+    ent.model.setTeam(teamStyle(ent));
+    ent.target = null;
+    ent.path = null;
+    ent.laser.visible = false;
+    ent.model.group.visible = true;
+  }
+}
+
+function updateRespawns(dt) {
+  for (const f of fighters()) {
+    f.spawnT = Math.max(0, (f.spawnT || 0) - dt);
+    if (f.alive) continue;
+    f.respawnT -= dt;
+    if (f === player) {
+      const n = Math.max(1, Math.ceil(f.respawnT));
+      showCenter('ELIMINATED', `Respawning in ${n} · press 1–${WEAPON_IDS.length} to change fighter`, 'lose', 0.2);
+    }
+    if (f.respawnT <= 0) spawnFighter(f, f === player ? settings.playerWeapon : f.botWeapon);
+  }
+}
+
+function onTdmKill(victim, killer, head) {
+  victim.deaths = (victim.deaths || 0) + 1;
+  victim.respawnT = RESPAWN_TIME;
+  victim.laser && (victim.laser.visible = false);
+  const valid = killer && killer !== victim && killer.team !== victim.team;
+  if (valid) {
+    killer.kills = (killer.kills || 0) + 1;
+    tdm.score[killer.team]++;
+  }
+  const kn = valid ? killer.name : '💀';
+  const icon = valid ? killer.weapon.icon : '';
+  const mine = valid && killer.team === player.team;
+  feed(`${kn} ${icon}${head ? '🎯' : ''} ${victim.name}`, victim === player ? 'bad' : killer === player ? 'good kill' : mine ? 'good' : 'bad');
+  if (killer === player && victim !== player) { sfx.headshot(); showCenter('ELIMINATED', victim.name, 'win', 0.9); }
+  if (victim === player) {
+    showCenter('ELIMINATED', valid ? `by ${killer.name} ${killer.weapon.icon}` : '', 'lose', 1);
+    sfx.roundLose();
+  }
+  updateScoreUI();
+  if (tdm.score[0] >= tdm.limit || tdm.score[1] >= tdm.limit) {
+    state = 'roundEnd';
+    stateT = 3;
+    hideLasers();
+    const won = tdm.score[player.team] >= tdm.limit;
+    showCenter(won ? 'VICTORY' : 'DEFEAT', `${TEAM[0].name} ${tdm.score[0]} — ${tdm.score[1]} ${TEAM[1].name}`, won ? 'win' : 'lose');
+    won ? sfx.roundWin() : sfx.roundLose();
+  }
+}
+
+/** Hold Tab: scoreboard with both teams. */
+function showBoard(on) {
+  const el = $('board');
+  if (!on || mode !== 'tdm') { el.classList.add('hidden'); return; }
+  const rows = (team) => fighters().filter((f) => f.team === team)
+    .sort((a, b) => (b.kills || 0) - (a.kills || 0))
+    .map((f) => `<tr class="${f === player ? 'me' : ''}${f.alive ? '' : ' dead'}"><td>${f.weapon.icon}</td><td>${f.name}</td><td>${f.kills || 0}</td><td>${f.deaths || 0}</td></tr>`).join('');
+  el.innerHTML = [0, 1].map((t) => `<div class="board-team" style="--tc:${TEAM[t].css}">
+    <div class="board-head"><b>${TEAM[t].name}</b><span>${tdm.score[t]}</span></div>
+    <table><tr><th></th><th>Fighter</th><th>K</th><th>D</th></tr>${rows(t)}</table></div>`).join('');
+  el.classList.remove('hidden');
 }
 
 function startPractice() {
@@ -521,7 +778,7 @@ function startPractice() {
   abilities.clear();
   clearDmgNumbers();
   hurtFlash = flashAmt = 0;
-  laser.visible = false;
+  hideLasers();
   applyPlayerWeaponUI();
   ui.roundLabel.textContent = 'PRACTICE RANGE';
   ui.enemyWeapon.textContent = '🎯 Training dummy';
@@ -608,7 +865,9 @@ function startRound() {
   effects.clear();
   abilities.clear();
   hurtFlash = flashAmt = 0;
-  laser.visible = false;
+  hideLasers();
+  enemy.model.setTeam(null);
+  enemy.target = player;
   state = 'countdown';
   stateT = 3;
   lastBeep = 4;
@@ -621,7 +880,7 @@ function endRound(winner, head, weapon) {
   score[winner]++;
   state = 'roundEnd';
   stateT = 3;
-  laser.visible = false;
+  hideLasers();
   const won = winner === 'player';
   const how = (head ? 'HEADSHOT · ' : '') + (won ? `You beat the AI with the ${weapon.name}` : `The AI got you with the ${weapon.name}`);
   showCenter(won ? 'ROUND WON' : 'ROUND LOST', how, won ? 'win' : 'lose');
@@ -633,20 +892,30 @@ function endMatch() {
   state = 'matchEnd';
   hideCenter();
   if (isLocked()) document.exitPointerLock();
-  const won = score.player > score.ai;
+  showBoard(false);
+  const won = mode === 'tdm' ? tdm.score[player.team] > tdm.score[1 - player.team] : score.player > score.ai;
   ui.endTitle.textContent = won ? 'VICTORY' : 'DEFEAT';
   ui.endTitle.className = won ? 'win' : 'lose';
-  ui.endSub.textContent = `You ${score.player} — ${score.ai} AI  ·  ${settings.difficulty.toUpperCase()}`;
+  ui.endSub.textContent = mode === 'tdm'
+    ? `${TEAM[0].name} ${tdm.score[0]} — ${tdm.score[1]} ${TEAM[1].name}  ·  You: ${player.kills} kills, ${player.deaths} deaths`
+    : `You ${score.player} — ${score.ai} AI  ·  ${settings.difficulty.toUpperCase()}`;
   ui.hud.classList.add('hidden');
   ui.end.classList.remove('hidden');
   won ? sfx.win() : sfx.lose();
 }
 
 function updateScoreUI() {
-  ui.scoreP.textContent = score.player;
-  ui.scoreA.textContent = score.ai;
-  ui.roundLabel.textContent = `ROUND ${round}`;
-  ui.enemyWeapon.textContent = `${enemy.weapon.icon} ${enemy.weapon.name}`;
+  if (mode === 'tdm') {
+    ui.scoreP.textContent = tdm.score[0];
+    ui.scoreA.textContent = tdm.score[1];
+    ui.roundLabel.textContent = `FIRST TO ${tdm.limit}`;
+    if ($('board').classList.contains('hidden') === false) showBoard(true);
+  } else {
+    ui.scoreP.textContent = score.player;
+    ui.scoreA.textContent = score.ai;
+    ui.roundLabel.textContent = `ROUND ${round}`;
+    ui.enemyWeapon.textContent = `${enemy.weapon.icon} ${enemy.weapon.name}`;
+  }
   ui.weaponName.textContent = `${player.weapon.icon} ${player.weapon.name.toUpperCase()}`;
 }
 
@@ -752,8 +1021,9 @@ function moveEntity(ent, wishX, wishZ, speed, wantJump, dt) {
   ent.pos.z += ent.vel.z * dt;
   const rad = RADIUS * sizeOf(ent);
   resolveCircle(ent.pos, rad, arena.colliders);
-  ent.pos.x = Math.max(-ARENA_HALF, Math.min(ARENA_HALF, ent.pos.x));
-  ent.pos.z = Math.max(-ARENA_HALF, Math.min(ARENA_HALF, ent.pos.z));
+  const AH = arena.half;
+  ent.pos.x = Math.max(-AH, Math.min(AH, ent.pos.x));
+  ent.pos.z = Math.max(-AH, Math.min(AH, ent.pos.z));
   const prevY = ent.pos.y;
   ent.pos.y += ent.vel.y * dt;
   const g = groundHeight(ent.pos, prevY, rad, arena.colliders);
@@ -849,7 +1119,7 @@ function facing(def, att) {
 
 // ---------------------------------------------------------------- abilities context
 const abilities = new Abilities({
-  scene, effects, player, enemy,
+  scene, effects, player,
   opponents: opponentsOf,
   entities: allEntities,
   ultMult: () => (mode === 'practice' ? PRACTICE_ULT[settings.practiceUlt] || 8 : 1),
@@ -867,11 +1137,12 @@ const abilities = new Abilities({
   },
   ropeOrigin(ent, out) {
     if (ent === player) return camera.localToWorld(out.set(0.25, -0.3, -0.4));
-    return enemy.model.getMuzzle(out);
+    return ent.model.getMuzzle(out);
   },
   flash(a) { flashAmt = Math.max(flashAmt, a); },
   shake(a) { shakeAmt = Math.max(shakeAmt, a); },
   feed,
+  feedFor,
   vmAttack: () => viewModel.attack(),
 });
 
@@ -883,6 +1154,7 @@ function addUlt(ent, amount) {
 function applyDamage(target, dmg, attacker, head, crit = false) {
   if (!target.alive || state !== 'playing') return;
   if (target.force && target.force.type === 'rewind') return; // untouchable while rewinding
+  if (target.spawnT > 0) return; // spawn protection (Team Deathmatch)
   if (target.juggT > 0) dmg *= 0.5;
   let rem = dmg;
   if (target.shield > 0) {
@@ -898,10 +1170,13 @@ function applyDamage(target, dmg, attacker, head, crit = false) {
 
   let killed = target.health <= 0;
   if (target !== player) {
-    showHitmarker(killed || head || crit);
-    head || crit ? sfx.headshot() : sfx.hitmark();
     target.model.flash();
-    spawnDmgNumber(target, dmg, head, crit);
+    if (attacker === player) {
+      showHitmarker(killed || head || crit);
+      head || crit ? sfx.headshot() : sfx.hitmark();
+      spawnDmgNumber(target, dmg, head, crit);
+      if (mode === 'tdm') { lastFoe = target; lastFoeT = performance.now() / 1000; }
+    }
   } else {
     hurtFlash = Math.min(1, hurtFlash + 0.3 + rem / 120);
     camKick += 0.02;
@@ -925,8 +1200,9 @@ function applyDamage(target, dmg, attacker, head, crit = false) {
   if (killed) {
     target.alive = false;
     target.force = null;
-    if (target === enemy) enemy.model.die();
-    endRound(attacker === player ? 'player' : 'ai', head, attacker.weapon);
+    if (target.model) target.model.die();
+    if (mode === 'tdm') onTdmKill(target, attacker, head);
+    else endRound(attacker === player ? 'player' : 'ai', head, (attacker || enemy).weapon);
   }
 }
 
@@ -1053,7 +1329,7 @@ function resolveMelee(a, t) {
     a.stunT = Math.max(a.stunT, 1);
     effects.burst(_m, 0x66f0ff, 14, 3);
     sfx.parry();
-    feed(a === player ? 'PARRIED — STUNNED!' : 'PARRY!', a === player ? 'bad' : 'good');
+    feedFor(a, t, a === player ? 'PARRIED — STUNNED!' : 'PARRY!', a === player ? 'bad' : 'good');
     return;
   }
   effects.burst(_m, 0xff2a3a, w.heavy ? 20 : 12, w.heavy ? 5 : 3.5);
@@ -1138,39 +1414,39 @@ function playerAttack(fan = false) {
   if (player.ammo <= 0) { player.dumpLeft = 0; startReload(player); }
 }
 
-function enemyShoot(fan = false, mode = 'blast') {
-  const w = enemy.weapon, d = ai.d;
-  if (enemy.stormT <= 0 && enemy.breathT <= 0) enemy.ammo--;
+function botShoot(b, fan = false, mode = 'blast') {
+  const w = b.weapon, d = b.ai.d;
+  if (b.stormT <= 0 && b.breathT <= 0) b.ammo--;
   if (w.blast) {
-    enemy.cooldown = gunCooldown(enemy);
-    _o.set(enemy.pos.x, enemy.pos.y + EYE * sizeOf(enemy), enemy.pos.z);
-    _d.subVectors(ai.aimPoint, _o).normalize();
+    b.cooldown = gunCooldown(b);
+    _o.set(b.pos.x, b.pos.y + EYE * sizeOf(b), b.pos.z);
+    _d.subVectors(b.ai.aimPoint, _o).normalize();
     jitter(_d, d.aimErr);
-    enemy.model.getMuzzle(_m);
-    fireShotgun(enemy, _o, _d, _m, mode);
-    enemy.model.recoil();
-    const v = Math.max(0.25, 1 - enemy.pos.distanceTo(player.pos) / 50);
+    b.model.getMuzzle(_m);
+    fireShotgun(b, _o, _d, _m, mode);
+    b.model.recoil();
+    const v = Math.max(0.25, 1 - b.pos.distanceTo(player.pos) / 50);
     sfx.shotgun(v);
-    if (enemy.ammo > 0 || enemy.breathT > 0) sfx.pump(v);
-    if (enemy.ammo <= 0) startReload(enemy);
+    if (b.ammo > 0 || b.breathT > 0) sfx.pump(v);
+    if (b.ammo <= 0) startReload(b);
     return;
   }
-  enemy.cooldown = fan ? w.fan.cooldown : gunCooldown(enemy) * (w.id === 'pistol' && enemy.stormT <= 0 ? d.fireRateMult : 1);
-  if (fan) enemy.dumpLeft--;
-  _o.set(enemy.pos.x, enemy.pos.y + EYE * sizeOf(enemy), enemy.pos.z);
-  if (enemy.stormT > 0 && canSee(_o, player, 1.0)) {
-    _d.set(player.pos.x, player.pos.y + 1.0, player.pos.z).sub(_o).normalize();
+  b.cooldown = fan ? w.fan.cooldown : gunCooldown(b) * (w.id === 'pistol' && b.stormT <= 0 ? d.fireRateMult : 1);
+  if (fan) b.dumpLeft--;
+  _o.set(b.pos.x, b.pos.y + EYE * sizeOf(b), b.pos.z);
+  if (b.stormT > 0 && canSee(_o, b.target, 1.0)) {
+    _d.set(b.target.pos.x, b.target.pos.y + 1.0 * sizeOf(b.target), b.target.pos.z).sub(_o).normalize();
     jitter(_d, 0.006);
   } else {
-    _d.subVectors(ai.aimPoint, _o).normalize();
+    _d.subVectors(b.ai.aimPoint, _o).normalize();
     jitter(_d, d.aimErr + (w.id === 'pistol' ? w.spread : 0) + (fan ? w.fan.spread : 0));
   }
-  enemy.model.getMuzzle(_m);
-  fireHitscan(enemy, _o, _d, _m, fan ? 1.4 : 1);
-  enemy.model.recoil();
-  const vol = Math.max(0.25, 1 - enemy.pos.distanceTo(player.pos) / 50);
-  if (enemy.railT > 0) sfx.rail(vol); else w.id === 'pistol' ? sfx.pistol(vol) : sfx.sniper(vol);
-  if (enemy.ammo <= 0) { enemy.dumpLeft = 0; startReload(enemy); }
+  b.model.getMuzzle(_m);
+  fireHitscan(b, _o, _d, _m, fan ? 1.4 : 1);
+  b.model.recoil();
+  const vol = Math.max(0.25, 1 - b.pos.distanceTo(player.pos) / 50);
+  if (b.railT > 0) sfx.rail(vol); else w.id === 'pistol' ? sfx.pistol(vol) : sfx.sniper(vol);
+  if (b.ammo <= 0) { b.dumpLeft = 0; startReload(b); }
 }
 
 // ---------------------------------------------------------------- per-frame updates
@@ -1313,83 +1589,126 @@ function updatePlayer(dt, canAct) {
   });
 }
 
-const _eye = new THREE.Vector3();
-const aiCtx = {
-  target: player,
-  los() {
-    _eye.set(enemy.pos.x, enemy.pos.y + EYE * sizeOf(enemy), enemy.pos.z);
-    return canSee(_eye, player, HEAD_Y * sizeOf(player)) || canSee(_eye, player, 1.0);
-  },
-};
-
-function updateAI(dt) {
-  const w = enemy.weapon, d = ai.d;
-  enemy.cooldown -= dt;
-  if (enemy.reloadT > 0) {
-    enemy.reloadT -= dt;
-    if (enemy.reloadT <= 0) { enemy.reloadT = 0; enemy.ammo = w.mag; }
+// ---------------------------------------------------------------- bot targeting + navigation (Team Deathmatch)
+const _beye = new THREE.Vector3();
+/** Choose who to fight: the nearest enemy, strongly preferring ones in sight. Re-evaluated a few times a second. */
+function pickTarget(b, dt) {
+  b.retargetT -= dt;
+  const cur = b.target;
+  if (cur && cur.alive && b.retargetT > 0) return;
+  b.retargetT = 0.4 + Math.random() * 0.3;
+  _beye.set(b.pos.x, b.pos.y + EYE * sizeOf(b), b.pos.z);
+  let best = null, bestScore = Infinity;
+  for (const t of opponentsOf(b)) {
+    if (!t.alive) continue;
+    const d = t.pos.distanceTo(b.pos);
+    const seen = d < 70 && canSee(_beye, t, 1.0);
+    const score = d + (seen ? 0 : 30) - (t === cur ? 6 : 0);
+    if (score < bestScore) { bestScore = score; best = t; }
   }
-  if (!enemy.alive) { moveEntity(enemy, 0, 0, 0, false, dt); laser.visible = false; return; }
+  if (best !== cur) b.path = null;
+  b.target = best;
+}
 
-  const out = ai.update(dt, aiCtx);
-  if (out.ability) abilities.use(enemy, out.ability.slot, out.ability);
+/** Direction (x, z) to walk toward the bot's target around obstacles, using the nav grid. */
+function navDir(b) {
+  const t = b.target;
+  const dx0 = t.pos.x - b.pos.x, dz0 = t.pos.z - b.pos.z;
+  const d0 = Math.hypot(dx0, dz0) || 1;
+  if (!nav) return [dx0 / d0, dz0 / d0];
+  const now = performance.now() / 1000;
+  const moved = b.pathGoal ? Math.hypot(b.pathGoal[0] - t.pos.x, b.pathGoal[1] - t.pos.z) : 99;
+  if (!b.path || now > b.pathT || moved > 4) {
+    b.path = nav.path(b.pos.x, b.pos.z, t.pos.x, t.pos.z);
+    b.pathGoal = [t.pos.x, t.pos.z];
+    b.pathT = now + 0.6 + Math.random() * 0.3;
+  }
+  const path = b.path;
+  if (!path || !path.length) return [dx0 / d0, dz0 / d0];
+  // drop reached waypoints, then head for the farthest one we can walk to in a straight line
+  while (path.length > 1 && Math.hypot(path[0][0] - b.pos.x, path[0][1] - b.pos.z) < 0.9) path.shift();
+  let wp = path[0];
+  for (let i = Math.min(path.length - 1, 14); i > 0; i--) {
+    if (nav.walkable(b.pos.x, b.pos.z, path[i][0], path[i][1])) { wp = path[i]; break; }
+  }
+  const dx = wp[0] - b.pos.x, dz = wp[1] - b.pos.z;
+  const d = Math.hypot(dx, dz) || 1;
+  return [dx / d, dz / d];
+}
+
+function updateBot(b, dt) {
+  const w = b.weapon, d = b.ai.d;
+  b.cooldown -= dt;
+  if (b.reloadT > 0) {
+    b.reloadT -= dt;
+    if (b.reloadT <= 0) { b.reloadT = 0; b.ammo = w.mag; }
+  }
+  if (!b.alive) { moveEntity(b, 0, 0, 0, false, dt); b.laser.visible = false; return; }
+
+  if (mode === 'tdm') pickTarget(b, dt);
+  else b.target = player;
+  if (!b.target) { moveEntity(b, 0, 0, 0, false, dt); b.laser.visible = false; return; }
+  b.ctx.target = b.target;
+  b.ctx.nav = mode === 'tdm' ? b.ctx.navFn || (b.ctx.navFn = () => navDir(b)) : null;
+  const out = b.ai.update(dt, b.ctx);
+  if (out.ability) abilities.use(b, out.ability.slot, out.ability);
 
   let mx = out.moveX, mz = out.moveZ;
   const l = Math.hypot(mx, mz);
-  if (l > 0.01) { mx /= l; mz /= l; [mx, mz] = steer(enemy, mx, mz); }
-  const speed = l > 0.01 ? BASE_SPEED * w.speedMult * d.speedMult * (enemy.furyT > 0 ? 1.25 : 1) * (enemy.juggT > 0 ? 1.3 : 1) * Math.min(1, l) : 0;
-  const bx = enemy.pos.x, bz = enemy.pos.z;
-  enemy.airJump = out.airJump;
-  moveEntity(enemy, mx, mz, speed, out.jump, dt);
+  if (l > 0.01) { mx /= l; mz /= l; [mx, mz] = steer(b, mx, mz); }
+  const speed = l > 0.01 ? BASE_SPEED * w.speedMult * d.speedMult * (b.furyT > 0 ? 1.25 : 1) * (b.juggT > 0 ? 1.3 : 1) * Math.min(1, l) : 0;
+  const bx = b.pos.x, bz = b.pos.z;
+  b.airJump = out.airJump;
+  moveEntity(b, mx, mz, speed, out.jump, dt);
 
   // unstick: flip strafe and hop
-  const moved = Math.hypot(enemy.pos.x - bx, enemy.pos.z - bz);
-  if (speed > 1 && !enemy.force && enemy.stunT <= 0 && moved < speed * dt * 0.3) ai.stuckT += dt;
-  else ai.stuckT = Math.max(0, ai.stuckT - dt);
-  if (ai.stuckT > 0.35) {
-    ai.stuckT = 0;
-    ai.strafeDir *= -1;
-    enemy.steerSide *= -1;
-    if (enemy.grounded) { enemy.vel.y = JUMP_VEL; enemy.grounded = false; }
+  const moved = Math.hypot(b.pos.x - bx, b.pos.z - bz);
+  if (speed > 1 && !b.force && b.stunT <= 0 && moved < speed * dt * 0.3) b.ai.stuckT += dt;
+  else b.ai.stuckT = Math.max(0, b.ai.stuckT - dt);
+  if (b.ai.stuckT > 0.35) {
+    b.ai.stuckT = 0;
+    b.ai.strafeDir *= -1;
+    b.steerSide *= -1;
+    if (b.grounded) { b.vel.y = JUMP_VEL; b.grounded = false; }
   }
 
-  if (out.reload) startReload(enemy);
-  if (out.fan && w.fan && enemy.dumpLeft <= 0 && enemy.ammo > 0 && enemy.reloadT <= 0) enemy.dumpLeft = enemy.ammo;
-  if (enemy.stunT > 0) enemy.dumpLeft = 0;
-  if (enemy.dumpLeft > 0) {
-    if (enemy.cooldown <= 0 && enemy.reloadT <= 0 && (enemy.ammo > 0 || enemy.stormT > 0)) enemyShoot(true);
-  } else if (out.attack && enemy.stunT <= 0 && enemy.deflectT <= 0) {
+  if (out.reload) startReload(b);
+  if (out.fan && w.fan && b.dumpLeft <= 0 && b.ammo > 0 && b.reloadT <= 0) b.dumpLeft = b.ammo;
+  if (b.stunT > 0) b.dumpLeft = 0;
+  if (b.dumpLeft > 0) {
+    if (b.cooldown <= 0 && b.reloadT <= 0 && (b.ammo > 0 || b.stormT > 0)) botShoot(b, true);
+  } else if (out.attack && b.stunT <= 0 && b.deflectT <= 0) {
     if (w.type === 'melee') {
-      if (enemy.cooldown <= 0) {
+      if (b.cooldown <= 0) {
         const base = d.meleeWindup + (w.heavy ? 0.1 : 0);
-        const windup = enemy.furyT > 0 ? base * 0.6 : base;
-        enemy.cooldown = (enemy.furyT > 0 ? 0.4 : w.cooldown) + windup;
-        enemy.model.windup(windup);
-        pending.push({ attacker: enemy, target: player, t: windup });
+        const windup = b.furyT > 0 ? base * 0.6 : base;
+        b.cooldown = (b.furyT > 0 ? 0.4 : w.cooldown) + windup;
+        b.model.windup(windup);
+        pending.push({ attacker: b, target: b.target, t: windup });
       }
-    } else if (enemy.cooldown <= 0 && enemy.ammo > 0 && enemy.reloadT <= 0) {
-      enemyShoot(false, out.alt ? 'choke' : 'blast');
+    } else if (b.cooldown <= 0 && b.ammo > 0 && b.reloadT <= 0) {
+      botShoot(b, false, out.alt ? 'choke' : 'blast');
     }
   }
 
   // sniper laser telegraph (visible through walls during Railgun)
-  laser.visible = out.laser && enemy.stunT <= 0;
-  if (laser.visible) {
-    const rail = enemy.railT > 0;
-    enemy.model.getMuzzle(_o);
-    _d.subVectors(ai.aimPoint, _o).normalize();
+  b.laser.visible = out.laser && b.stunT <= 0;
+  if (b.laser.visible) {
+    const rail = b.railT > 0;
+    b.model.getMuzzle(_o);
+    _d.subVectors(b.ai.aimPoint, _o).normalize();
     const wh = rail ? null : worldHit(_o, _d, 200);
-    const eh = rayVsEntity(_o, _d, player);
+    const eh = rayVsEntity(_o, _d, b.target);
     let dist = wh ? wh.distance : 200;
     if (eh && eh.dist < dist) dist = eh.dist;
     _end.copy(_o).addScaledVector(_d, dist);
-    laser.position.copy(_o).lerp(_end, 0.5);
-    laser.lookAt(_end);
+    b.laser.position.copy(_o).lerp(_end, 0.5);
+    b.laser.lookAt(_end);
     const wdt = 0.012 + out.laserStrength * 0.02;
-    laser.scale.set(wdt, wdt, dist);
-    laser.material.opacity = 0.25 + out.laserStrength * 0.6;
-    laser.material.color.set(rail ? 0xc07bff : 0xff2030);
-    laser.material.depthTest = !rail;
+    b.laser.scale.set(wdt, wdt, dist);
+    b.laser.material.opacity = 0.25 + out.laserStrength * 0.6;
+    b.laser.material.color.set(rail ? 0xc07bff : mode === 'tdm' && b.team === player.team ? 0x3da5ff : 0xff2030);
+    b.laser.material.depthTest = !rail;
   }
 }
 
@@ -1406,18 +1725,19 @@ function updateMelee(dt) {
   }
 }
 
-function updateEnemyVisual(dt) {
+function updateBotVisual(enemy, dt) {
+  if (!enemy.model.group.visible) return;
   const g = enemy.model.group;
   g.position.copy(enemy.pos);
   g.scale.setScalar(sizeOf(enemy));
   g.rotation.y = enemy.yaw;
   enemy.model.setStatus({
-    shield: enemy.shield > 0,
+    shield: enemy.shield > 0 || enemy.spawnT > 0,
     deflect: enemy.deflectT > 0,
     stun: enemy.stunT > 0 && enemy.alive,
     fury: enemy.furyT > 0,
     jugg: enemy.juggT > 0,
-    reveal: enemy.alive && (player.reconT > 0 || player.railT > 0),
+    reveal: enemy.alive && enemy.team !== player.team && (player.reconT > 0 || player.railT > 0),
     ult: enemy.ult >= 100,
   });
   enemy.model.update(dt, {
@@ -1445,16 +1765,39 @@ function statusList(ent) {
 }
 const pill = ([t, c]) => `<span class="pill ${c}">${t}</span>`;
 
+/** Enemy under the crosshair (Team Deathmatch health bar). */
+function aimedFoe() {
+  if (!player.alive) return null;
+  camera.getWorldPosition(_o);
+  camera.getWorldDirection(_d);
+  let best = null, bd = 90;
+  for (const t of opponentsOf(player)) {
+    if (!t.alive) continue;
+    const h = rayVsEntity(_o, _d, t);
+    if (h && h.dist < bd) { bd = h.dist; best = t; }
+  }
+  if (best && worldHit(_o, _d, bd)) return null;
+  return best;
+}
+
 function updateHUD(dt) {
   const w = player.weapon;
   ui.hpText.textContent = Math.ceil(player.health) + (player.shield > 0 ? ` +${Math.ceil(player.shield)}` : '');
   ui.hpFill.style.width = `${(player.health / player.maxHealth) * 100}%`;
   ui.shieldFill.style.width = `${Math.min(100, (player.shield / player.maxHealth) * 100)}%`;
   ui.hpFill.classList.toggle('low', player.health / player.maxHealth < 0.35);
-  const foe = mode === 'practice' ? (lastDummy || dummies[0]) : enemy;
+  const nowS = performance.now() / 1000;
+  if (mode === 'tdm') {
+    const aimed = aimedFoe();
+    if (aimed) { lastFoe = aimed; lastFoeT = nowS; }
+  }
+  const foe = mode === 'practice' ? (lastDummy || dummies[0]) : mode === 'tdm' ? (lastFoe || enemy) : enemy;
+  const showFoe = mode !== 'tdm' || (lastFoe && nowS - lastFoeT < 3);
+  ui.enemyBox.classList.toggle('gone', !showFoe);
   ui.enemyHp.style.width = `${(foe.health / foe.maxHealth) * 100}%`;
   ui.enemyShield.style.width = `${Math.min(100, (foe.shield / foe.maxHealth) * 100)}%`;
-  ui.enemyLabel.textContent = mode === 'practice' ? `DUMMY ${Math.ceil(foe.health)}` : 'ENEMY';
+  ui.enemyLabel.textContent = mode === 'practice' ? `DUMMY ${Math.ceil(foe.health)}` : mode === 'tdm' ? foe.name.toUpperCase() : 'ENEMY';
+  if (mode === 'tdm') ui.enemyWeapon.textContent = `${foe.weapon.icon} ${foe.weapon.name}`;
   if (mode === 'practice') {
     const now = performance.now() / 1000;
     const live = now - practice.lastHit <= 2;
@@ -1523,11 +1866,15 @@ function update(dt) {
     if (n !== lastBeep && n > 0) {
       lastBeep = n;
       sfx.beep(false);
-      const vs = `${player.weapon.icon} ${player.weapon.name}  vs  ${enemy.weapon.icon} ${enemy.weapon.name}`;
-      showCenter(String(n), round === 1 ? vs : `Round ${round} · ${vs}`, 'count');
+      if (mode === 'tdm') {
+        showCenter(String(n), `TEAM DEATHMATCH · ${settings.teamSize}v${settings.teamSize} · first team to ${tdm.limit} kills · hold Tab for scores`, 'count');
+      } else {
+        const vs = `${player.weapon.icon} ${player.weapon.name}  vs  ${enemy.weapon.icon} ${enemy.weapon.name}`;
+        showCenter(String(n), round === 1 ? vs : `Round ${round} · ${vs}`, 'count');
+      }
     }
     updatePlayer(dt, false);
-    updateAI_idle();
+    for (const b of activeBots()) idleBot(b);
     if (stateT <= 0) {
       state = 'playing';
       sfx.beep(true);
@@ -1540,19 +1887,22 @@ function update(dt) {
     updateMelee(dt);
   } else if (state === 'playing') {
     updatePlayer(dt, true);
-    updateAI(dt);
-    separate(player, enemy);
+    for (const b of activeBots()) updateBot(b, dt);
+    separateAll();
     updateMelee(dt);
+    if (mode === 'tdm') updateRespawns(dt);
   } else if (state === 'roundEnd') {
     updatePlayer(dt, false);
-    moveEntity(enemy, 0, 0, 0, false, dt);
+    for (const b of activeBots()) { moveEntity(b, 0, 0, 0, false, dt); b.laser.visible = false; }
     if (stateT <= 0) {
-      if (score.player >= ROUNDS_TO_WIN || score.ai >= ROUNDS_TO_WIN) endMatch();
+      if (mode === 'tdm') endMatch();
+      else if (score.player >= ROUNDS_TO_WIN || score.ai >= ROUNDS_TO_WIN) endMatch();
       else { hideCenter(); startRound(); }
     }
   }
   abilities.update(dt, state === 'playing');
-  if (mode === 'duel') updateEnemyVisual(dt);
+  for (const b of activeBots()) updateBotVisual(b, dt);
+  if (mode === 'tdm') followSun();
   effects.update(dt);
   updateHUD(dt);
 }
@@ -1609,11 +1959,27 @@ function clearDmgNumbers() {
   dmgNums.length = 0;
 }
 
-// During the countdown the bot just turns to face the player
-function updateAI_idle() {
-  const dx = player.pos.x - enemy.pos.x, dz = player.pos.z - enemy.pos.z;
-  enemy.yaw = Math.atan2(-dx, -dz);
-  enemy.vel.set(0, 0, 0);
+// During the countdown bots stand still: the duel bot faces the player, TDM bots face the enemy base
+function idleBot(b) {
+  if (mode === 'tdm') b.yaw = b.team === 0 ? 0 : Math.PI;
+  else b.yaw = Math.atan2(-(player.pos.x - b.pos.x), -(player.pos.z - b.pos.z));
+  b.vel.set(0, 0, 0);
+}
+
+/** Push overlapping fighters apart. */
+function separateAll() {
+  const f = fighters();
+  for (let i = 0; i < f.length; i++) {
+    if (!f[i].alive) continue;
+    for (let j = i + 1; j < f.length; j++) if (f[j].alive) separate(f[i], f[j]);
+  }
+}
+
+/** The sun's shadow camera only covers ~50m, so on the big map it follows the player. */
+function followSun() {
+  sun.position.set(player.pos.x + 14, 30, player.pos.z + 8);
+  sun.target.position.set(player.pos.x, 0, player.pos.z);
+  sun.target.updateMatrixWorld();
 }
 
 // ---------------------------------------------------------------- loop
@@ -1649,7 +2015,7 @@ function frame(now) {
     camera.lookAt(camLook);
     previewLight.intensity += ((screen === 'customize' ? 30 : 0) - previewLight.intensity) * Math.min(1, dt * 4);
     if (camera.fov !== 75) { camera.fov = 75; camera.updateProjectionMatrix(); }
-    updateEnemyVisual(dt);
+    updateBotVisual(enemy, dt);
   } else if (state !== 'paused' && state !== 'matchEnd') {
     update(dt);
   }
@@ -1671,7 +2037,7 @@ requestAnimationFrame(frame);
 
 if (import.meta.env.DEV) {
   window.__game = {
-    player, enemy, dummies, abilities, keys, WEAPONS,
+    player, enemy, dummies, abilities, keys, WEAPONS, tdmBots, tdm, startTdm, camera,
     get state() { return state; }, get mode() { return mode; },
     startPractice, startMatch, switchPlayerWeapon,
     lock() { devLock = true; },

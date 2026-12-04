@@ -2,6 +2,39 @@
 // suit/sleeve: body + first-person sleeve colors. outfit: accessory set on the 3D character.
 // weapon: skin key understood by weaponModels.js.
 
+// Every fighter's own look: colors, hairstyle and clothing, so they're easy to tell apart.
+// shirt/sleeves/pants/skin are colors; hair + gear are styles built in character.js.
+export const LOOKS = {
+  sword: {
+    name: 'Ronin Coat', blurb: 'Silver spiky hair and a long teal duelist coat.',
+    shirt: 0x0f8fa3, sleeves: 0x0f8fa3, pants: 0x1a1d29, skin: 0xf1c7a1, hair: 'spiky', hairColor: 0xe6ebf5, gear: 'coat', accent: 0x0a5866,
+  },
+  fists: {
+    name: 'Street Brawler', blurb: 'Mohawk, red headband, orange tank top and taped fists.',
+    shirt: 0xff7a1a, sleeves: 0x8d5a3b, pants: 0x283a7a, skin: 0x8d5a3b, hair: 'mohawk', hairColor: 0x1a1a1a, gear: 'tank', accent: 0xd6202c,
+  },
+  pistol: {
+    name: 'Outlaw', blurb: 'Cowboy hat, red bandana and a mustard duster vest.',
+    shirt: 0xf2e6c9, sleeves: 0xf2e6c9, pants: 0x4a3426, skin: 0xe0ac7e, hair: 'cowboy', hairColor: 0x5a3418, gear: 'vest', accent: 0xc9a227,
+  },
+  sniper: {
+    name: 'Night Owl', blurb: 'Beanie, long ponytail and a dark purple cape.',
+    shirt: 0x5b3fa0, sleeves: 0x5b3fa0, pants: 0x22203a, skin: 0xf5d3b8, hair: 'ponytail', hairColor: 0xb5462a, gear: 'cape', accent: 0x2b1d55,
+  },
+  hammer: {
+    name: 'Warlord', blurb: 'Bald, braided red beard and heavy plate armor.',
+    shirt: 0x8c1d26, sleeves: 0x8c1d26, pants: 0x2a2a2e, skin: 0xd99a6c, hair: 'beard', hairColor: 0xc4511c, gear: 'armor', accent: 0x9aa3b5,
+  },
+  shotgun: {
+    name: 'Commando', blurb: 'Big afro, olive fatigues and a shell bandolier.',
+    shirt: 0x5c6b2e, sleeves: 0x5c6b2e, pants: 0x3c4422, skin: 0x5e3a22, hair: 'afro', hairColor: 0x1d1410, gear: 'bandolier', accent: 0xd4a637,
+  },
+  bat: {
+    name: 'Varsity', blurb: 'Backwards cap, teal hair and a pink-and-white letter jacket.',
+    shirt: 0xe8508e, sleeves: 0xf4f4f4, pants: 0x2b2f45, skin: 0xf0c2a0, hair: 'cap', hairColor: 0x2ad0c0, gear: 'varsity', accent: 0xffffff,
+  },
+};
+
 export const DEFAULT_SKIN = {
   id: 'default', name: 'Standard Issue', icon: '⚙️',
   desc: 'The regulation arena suit.',
@@ -46,12 +79,30 @@ export const XMAS_SKINS = {
   },
 };
 
+// Christmas head colors (people keep their skin tone)
+XMAS_SKINS.fists.head = 0xa0612e;
+XMAS_SKINS.sniper.head = 0xf8fbff;
+XMAS_SKINS.shotgun.head = 0x7a4a26;
+XMAS_SKINS.bat.head = 0x1d6b34;
+
+const defaults = {};
+/** The fighter's own default look as a skin (first-person sleeves match the outfit). */
+function defaultSkinFor(weaponId) {
+  const look = LOOKS[weaponId];
+  if (!look) return DEFAULT_SKIN;
+  return (defaults[weaponId] ||= {
+    ...DEFAULT_SKIN, name: look.name, desc: look.blurb, icon: '👤',
+    sleeve: look.sleeves ?? look.shirt, look: weaponId,
+  });
+}
+
 /** Skins available for a fighter. */
 export function skinsFor(weaponId) {
-  return [DEFAULT_SKIN, XMAS_SKINS[weaponId]].filter(Boolean);
+  return [defaultSkinFor(weaponId), XMAS_SKINS[weaponId]].filter(Boolean);
 }
 
 /** The skin object for a fighter + skin id. */
 export function getSkin(weaponId, skinId) {
-  return skinsFor(weaponId).find((s) => s.id === skinId) || DEFAULT_SKIN;
+  const list = skinsFor(weaponId);
+  return list.find((s) => s.id === skinId) || list[0];
 }

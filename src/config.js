@@ -96,7 +96,6 @@ export const WEAPONS = {
     id: 'bat', name: 'Bat', icon: '🏏', type: 'melee',
     damage: 70, range: 2.6, cooldown: 0.6, windup: 0.1,
     speedMult: 1.25, maxHealth: 300,
-    keys: { e: 'R' }, // his second ability is on R (melee fighters never reload)
     role: 'Trickster', color: '#f48fb1',
     desc: 'Bat in hand, boomerang on the belt and a stopwatch in his pocket. Hit, vanish, rewind.',
     stats: { damage: 7, speed: 8, health: 7, range: 4 },

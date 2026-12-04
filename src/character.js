@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { makeWeapon, makeFist } from './weaponModels.js';
-import { DEFAULT_SKIN } from './skins.js';
+import { DEFAULT_SKIN, LOOKS } from './skins.js';
 
 function box(w, h, d, mat, x = 0, y = 0, z = 0) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
@@ -16,24 +16,30 @@ const easeOut = (t) => 1 - (1 - t) * (1 - t);
 /** Humanoid opponent built from boxes. Faces -Z; group origin is at the feet. */
 export function createCharacter(color) {
   const baseColor = color;
-  const suit = new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.2 });
+  // separate materials so every fighter can have its own shirt, sleeves, pants and skin tone
+  const suit = new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0.1 });    // shirt / torso
+  const sleeveM = new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0.1 }); // arms
+  const pantsM = new THREE.MeshStandardMaterial({ color: 0x1d2130, roughness: 0.75 });
+  const headM = new THREE.MeshStandardMaterial({ color, roughness: 0.55 });
   const dark = new THREE.MeshStandardMaterial({ color: 0x1d2130, roughness: 0.7 });
   const visorMat = new THREE.MeshStandardMaterial({ color: 0x111111, emissive: 0xff5533, emissiveIntensity: 2.5 });
+  let visorColor = 0xff5533;
+  let markerOn = false;
 
   const group = new THREE.Group();
   const body = new THREE.Group();
   group.add(body);
 
   const legL = new THREE.Group(); legL.position.set(-0.13, 0.8, 0);
-  legL.add(box(0.2, 0.8, 0.22, dark, 0, -0.4, 0));
+  legL.add(box(0.2, 0.8, 0.22, pantsM, 0, -0.4, 0), box(0.21, 0.12, 0.27, dark, 0, -0.74, -0.025));
   const legR = new THREE.Group(); legR.position.set(0.13, 0.8, 0);
-  legR.add(box(0.2, 0.8, 0.22, dark, 0, -0.4, 0));
+  legR.add(box(0.2, 0.8, 0.22, pantsM, 0, -0.4, 0), box(0.21, 0.12, 0.27, dark, 0, -0.74, -0.025));
   body.add(legL, legR);
 
   body.add(box(0.56, 0.6, 0.32, suit, 0, 1.1, 0));
   body.add(box(0.58, 0.08, 0.34, dark, 0, 0.82, 0));
-  body.add(box(0.2, 0.1, 0.2, dark, 0, 1.43, 0));
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 20, 16), suit);
+  body.add(box(0.2, 0.1, 0.2, headM, 0, 1.43, 0));
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 20, 16), headM);
   head.position.y = 1.62;
   head.castShadow = true;
   body.add(head);
@@ -42,8 +48,8 @@ export function createCharacter(color) {
   function makeArm(side) {
     const arm = new THREE.Group();
     arm.position.set(0.37 * side, 1.33, 0);
-    arm.add(box(0.2, 0.14, 0.24, suit, 0, 0.02, 0));
-    arm.add(box(0.14, 0.58, 0.14, suit, 0, -0.3, 0));
+    arm.add(box(0.2, 0.14, 0.24, sleeveM, 0, 0.02, 0));
+    arm.add(box(0.14, 0.58, 0.14, sleeveM, 0, -0.3, 0));
     arm.add(box(0.12, 0.12, 0.12, dark, 0, -0.6, 0));
     const holder = new THREE.Group();
     holder.position.set(0, -0.62, 0);
@@ -80,9 +86,21 @@ export function createCharacter(color) {
   let skin = DEFAULT_SKIN;
   let weaponObj = null, gloveObj = null;
 
-  // festive outfits, built on demand
+  // festive outfits and per-fighter looks (hair + clothing), built on demand
   const outfits = {};
   let outfitObj = null;
+  const looks = {};
+  let lookObj = null;
+  let lookId = null;
+
+  // team marker: a small floating diamond above the head (Team Deathmatch)
+  const markerMat = new THREE.MeshBasicMaterial({ color: 0x3da5ff, depthTest: true });
+  const marker = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 0), markerMat);
+  marker.scale.set(1, 1.5, 1);
+  marker.position.y = 2.45;
+  marker.renderOrder = 997;
+  marker.visible = false;
+  group.add(marker);
 
   // status effect visuals
   const bubbleMat = new THREE.MeshBasicMaterial({
@@ -128,17 +146,47 @@ export function createCharacter(color) {
       current = id;
       showWeapon();
     },
-    /** Apply a skin from skins.js (body color, outfit, weapon look). */
+    /** Apply a skin from skins.js: the fighter's own look, or a festive outfit. */
     setSkin(s) {
       skin = s || DEFAULT_SKIN;
-      suit.color.set(skin.suit ?? baseColor);
+      const look = skin.look ? LOOKS[skin.look] : null;
       if (outfitObj) outfitObj.visible = false;
-      outfitObj = null;
+      if (lookObj) lookObj.visible = false;
+      outfitObj = lookObj = null;
+      lookId = skin.look || null;
       if (skin.outfit) {
+        // festive skin: its own colors and accessories, no hair
+        suit.color.set(skin.suit ?? baseColor);
+        sleeveM.color.set(skin.suit ?? baseColor);
+        pantsM.color.set(0x1d2130);
+        const tone = lookId ? LOOKS[lookId]?.skin : null;
+        headM.color.set(skin.head ?? (skin.outfit === 'snowman' ? 0xf8fbff : tone ?? 0xe0ac7e));
         outfitObj = outfits[skin.outfit] ||= buildOutfit(skin.outfit, body);
         outfitObj.visible = true;
+      } else if (look) {
+        suit.color.set(look.shirt);
+        sleeveM.color.set(look.sleeves ?? look.shirt);
+        pantsM.color.set(look.pants);
+        headM.color.set(look.skin);
+        lookObj = looks[skin.look] ||= buildLook(look, body);
+        lookObj.visible = true;
+      } else {
+        suit.color.set(baseColor);
+        sleeveM.color.set(baseColor);
+        pantsM.color.set(0x1d2130);
+        headM.color.set(baseColor);
       }
       showWeapon();
+    },
+    /** Team colors: visor glow + floating marker. team: null | { color, marker: 'ally' | 'enemy' | null } */
+    setTeam(t) {
+      visorColor = t ? t.color : 0xff5533;
+      markerOn = !!(t && t.marker);
+      if (markerOn) {
+        markerMat.color.set(t.color);
+        markerMat.depthTest = t.marker !== 'ally'; // allies are visible through walls
+        markerMat.needsUpdate = true;
+      }
     },
     reset() {
       body.rotation.set(0, 0, 0);
@@ -148,6 +196,7 @@ export function createCharacter(color) {
       kick = 0;
       hitFlash = 0;
       suit.emissive.setRGB(0, 0, 0);
+      sleeveM.emissive.setRGB(0, 0, 0);
     },
     windup(dur) { melee = { stage: 'windup', t: 0, dur }; },
     recoil() {
@@ -161,7 +210,7 @@ export function createCharacter(color) {
       stunRing.visible = !!s.stun;
       ghost.visible = !!s.reveal;
       weaponObj?.userData.edge?.color.set(s.fury || s.jugg ? 0xff3322 : 0x9fe8ff);
-      visorMat.emissive.set(s.ult ? 0xffd000 : 0xff5533);
+      visorMat.emissive.set(s.ult ? 0xffd000 : visorColor);
     },
     die() { deathT = 0; },
     getMuzzle(out) {
@@ -186,6 +235,10 @@ export function createCharacter(color) {
 
       hitFlash = Math.max(0, hitFlash - dt * 5);
       suit.emissive.setRGB(hitFlash * 0.9, hitFlash * 0.1, hitFlash * 0.1);
+      sleeveM.emissive.setRGB(hitFlash * 0.9, hitFlash * 0.1, hitFlash * 0.1);
+      marker.position.y = 2.45 + Math.sin(performance.now() / 300) * 0.05;
+      marker.rotation.y += dt * 2;
+      marker.visible = markerOn && deathT < 0;
 
       let rx, lx, rz = 0, lz = 0;
       if (type === 'gun') {
@@ -248,7 +301,7 @@ function part(geo, m, x, y, z, rx = 0, ry = 0, rz = 0) {
 }
 const cyl = (rt, rb, h, seg = 16) => new THREE.CylinderGeometry(rt, rb, h, seg);
 const sph = (r) => new THREE.SphereGeometry(r, 14, 10);
-const cone = (r, h) => new THREE.ConeGeometry(r, h, 16);
+const cone = (r, h, seg = 16) => new THREE.ConeGeometry(r, h, seg);
 const bx = (w, h, d) => new THREE.BoxGeometry(w, h, d);
 
 function star(r) {
@@ -344,6 +397,130 @@ function buildOutfit(kind, body) {
       }
       break;
     }
+  }
+  g.visible = false;
+  body.add(g);
+  return g;
+}
+
+// ---------------------------------------------------------------- per-fighter looks
+/** Hairstyle + clothing for one fighter (see LOOKS in skins.js). Faces -Z, head center at y 1.62. */
+function buildLook(look, body) {
+  const g = new THREE.Group();
+  const add = (...o) => g.add(...o);
+  const hair = mat(look.hairColor, { roughness: 0.9 });
+  const acc = mat(look.accent, { roughness: 0.5 });
+  const skinM = mat(look.skin, { roughness: 0.55 });
+
+  // ---- hair / headwear
+  switch (look.hair) {
+    case 'spiky': // swept-back silver spikes
+      add(part(sph(0.245), hair, 0, 1.66, 0.03));
+      for (const [x, y, z, rx, rz] of [[0, 1.9, -0.02, -0.5, 0], [0.12, 1.86, 0.04, -0.2, -0.6], [-0.12, 1.86, 0.04, -0.2, 0.6],
+        [0.05, 1.84, 0.17, 0.6, -0.3], [-0.05, 1.84, 0.17, 0.6, 0.3], [0, 1.72, 0.24, 1.2, 0], [0.18, 1.74, 0.12, 0.6, -1.0], [-0.18, 1.74, 0.12, 0.6, 1.0]]) {
+        add(part(cone(0.07, 0.24), hair, x, y, z, rx, 0, rz));
+      }
+      break;
+    case 'mohawk':
+      add(part(bx(0.07, 0.2, 0.46), hair, 0, 1.86, 0.02));
+      add(part(new THREE.TorusGeometry(0.245, 0.03, 6, 20), acc, 0, 1.7, 0, Math.PI / 2 + 0.12)); // headband
+      add(part(bx(0.05, 0.16, 0.03), acc, 0.05, 1.66, 0.25, 0.3, 0, 0.3)); // headband tails
+      add(part(bx(0.05, 0.14, 0.03), acc, -0.04, 1.65, 0.25, 0.3, 0, -0.2));
+      break;
+    case 'cowboy': {
+      add(part(sph(0.245), hair, 0, 1.62, 0.04));
+      add(part(cyl(0.4, 0.4, 0.03, 20), hair, 0, 1.82, 0));
+      add(part(cyl(0.19, 0.22, 0.22), hair, 0, 1.94, 0));
+      add(part(cyl(0.225, 0.225, 0.05), mat(0x1a1a1a), 0, 1.86, 0));
+      add(part(cone(0.16, 0.16, 4), acc, 0, 1.4, -0.14, Math.PI, Math.PI / 4)); // bandana
+      break;
+    }
+    case 'ponytail':
+      add(part(sph(0.25), mat(0x2b1d55, { roughness: 0.95 }), 0, 1.72, 0.01)); // beanie
+      add(part(cyl(0.255, 0.255, 0.07), mat(0x3d2c78, { roughness: 0.95 }), 0, 1.71, 0));
+      add(part(sph(0.06), mat(0xe6e0ff), 0, 1.97, 0.02)); // pompom
+      add(part(sph(0.07), hair, 0, 1.6, 0.24));
+      add(part(cyl(0.05, 0.025, 0.42, 8), hair, 0, 1.36, 0.27, 0.15)); // ponytail
+      add(part(bx(0.42, 0.14, 0.1), hair, 0, 1.6, 0.17)); // hair at the back of the neck
+      break;
+    case 'beard': { // bald with a big braided beard
+      const beard = part(sph(0.2), hair, 0, 1.47, -0.12);
+      beard.scale.set(1.05, 1, 0.75);
+      add(beard);
+      add(part(cyl(0.05, 0.03, 0.22, 8), hair, 0, 1.26, -0.17));
+      add(part(sph(0.035), acc, 0, 1.16, -0.17)); // beard ring
+      add(part(bx(0.28, 0.05, 0.06), hair, 0, 1.58, -0.21)); // moustache
+      break;
+    }
+    case 'afro': {
+      const fro = part(sph(0.36), hair, 0, 1.78, 0.06);
+      fro.scale.set(1, 0.85, 1);
+      add(fro);
+      break;
+    }
+    case 'cap': // backwards baseball cap over teal hair
+      add(part(new THREE.SphereGeometry(0.255, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), mat(0xe8508e), 0, 1.66, 0));
+      add(part(bx(0.26, 0.025, 0.2), mat(0xe8508e), 0, 1.68, 0.3)); // brim, pointing back
+      add(part(sph(0.03), mat(0xffffff), 0, 1.91, 0));
+      for (const s of [1, -1]) add(part(bx(0.06, 0.12, 0.16), hair, 0.23 * s, 1.62, 0.04, 0, 0, -0.2 * s));
+      add(part(bx(0.2, 0.06, 0.06), hair, 0.03, 1.73, -0.22, 0, 0, 0.2)); // fringe under the cap
+      break;
+  }
+
+  // ---- clothing
+  switch (look.gear) {
+    case 'coat': // long duelist coat: tails, collar, sash
+      add(part(bx(0.58, 0.5, 0.05), acc, 0, 0.6, 0.15));
+      for (const s of [1, -1]) add(part(bx(0.2, 0.5, 0.05), acc, 0.18 * s, 0.6, -0.15));
+      add(part(bx(0.5, 0.16, 0.36), acc, 0, 1.42, 0.02)); // high collar
+      add(part(bx(0.6, 0.07, 0.35), mat(0xe6ebf5), 0, 0.88, 0, 0, 0, 0.12)); // sash
+      break;
+    case 'tank': // tank top straps + wrist tape
+      for (const s of [1, -1]) add(part(bx(0.09, 0.05, 0.33), mat(look.shirt), 0.16 * s, 1.41, 0));
+      add(part(bx(0.58, 0.08, 0.34), mat(0x1a1a1a), 0, 0.82, 0)); // belt
+      add(part(bx(0.12, 0.1, 0.02), mat(0xd4a637, { metalness: 0.8, roughness: 0.3 }), 0, 0.82, -0.18)); // title belt buckle
+      break;
+    case 'vest': // mustard duster vest + gunbelt
+      for (const s of [1, -1]) add(part(bx(0.2, 0.62, 0.34), acc, 0.19 * s, 1.08, 0));
+      add(part(bx(0.58, 0.62, 0.05), acc, 0, 1.08, 0.165));
+      add(part(bx(0.6, 0.08, 0.36), mat(0x4a2c1a), 0, 0.84, 0, 0, 0, -0.1));
+      add(part(bx(0.1, 0.18, 0.12), mat(0x4a2c1a), 0.32, 0.72, 0)); // holster
+      add(part(sph(0.03), mat(0xd4a637, { metalness: 0.8 }), -0.12, 1.24, -0.18)); // sheriff star
+      break;
+    case 'cape':
+      add(part(bx(0.58, 0.85, 0.04), acc, 0, 0.98, 0.2, 0.12));
+      add(part(bx(0.62, 0.1, 0.38), acc, 0, 1.38, 0)); // shoulder mantle
+      add(part(bx(0.58, 0.07, 0.34), mat(0x1a1530), 0, 0.84, 0));
+      add(part(bx(0.12, 0.3, 0.12), mat(0x3a3550), 0.2, 1.1, 0.2, 0, 0, 0.4)); // quiver-style rifle case
+      break;
+    case 'armor': {
+      const plate = mat(look.accent, { metalness: 0.75, roughness: 0.35 });
+      for (const s of [1, -1]) {
+        add(part(bx(0.3, 0.12, 0.34), plate, 0.4 * s, 1.47, 0, 0, 0, -0.25 * s)); // pauldrons
+        add(part(bx(0.26, 0.06, 0.3), plate, 0.42 * s, 1.39, 0, 0, 0, -0.25 * s));
+      }
+      add(part(bx(0.5, 0.42, 0.06), plate, 0, 1.15, -0.165)); // chest plate
+      add(part(bx(0.6, 0.1, 0.36), mat(0x3a2a1a), 0, 0.84, 0));
+      add(part(sph(0.05), mat(0xd4a637, { metalness: 0.9, roughness: 0.25 }), 0, 1.18, -0.2));
+      break;
+    }
+    case 'bandolier': {
+      const strap = part(bx(0.1, 0.85, 0.36), mat(0x3a2a1a), 0, 1.1, 0, 0, 0, 0.75);
+      add(strap);
+      for (let i = 0; i < 6; i++) {
+        add(part(cyl(0.022, 0.022, 0.07, 6), mat(look.accent, { metalness: 0.8, roughness: 0.3 }),
+          -0.2 + i * 0.08, 0.92 + i * 0.075, -0.19, Math.PI / 2, 0, 0.75));
+      }
+      add(part(bx(0.58, 0.08, 0.34), mat(0x2a2f1a), 0, 0.82, 0));
+      add(part(bx(0.05, 0.08, 0.02), mat(0xc0c8d8, { metalness: 0.9 }), 0.08, 1.32, -0.17)); // dog tag
+      break;
+    }
+    case 'varsity': // letter jacket: white trim, big letter, gold chain
+      add(part(bx(0.58, 0.06, 0.34), mat(0xffffff), 0, 0.83, 0));
+      add(part(bx(0.36, 0.06, 0.34), mat(0xffffff), 0, 1.4, 0));
+      add(part(bx(0.12, 0.14, 0.02), mat(0xffffff), -0.14, 1.22, -0.165)); // letter patch
+      add(part(new THREE.TorusGeometry(0.12, 0.012, 6, 16, Math.PI), mat(0xd4a637, { metalness: 0.9, roughness: 0.25 }), 0, 1.36, -0.165, 0, 0, Math.PI));
+      break;
   }
   g.visible = false;
   body.add(g);

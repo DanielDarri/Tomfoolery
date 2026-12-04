@@ -60,7 +60,7 @@ const ropeGeo = new THREE.BoxGeometry(1, 1, 1);
  * Ability logic shared by the player and the AI.
  * G is the game context: { scene, effects, player, enemy, opponents(ent) -> [], entities() -> [], ultMult(), applyDamage, worldHit,
  *   clearLine(a,b), aimRay(ent, o, d), ropeOrigin(ent, out), flash(amount), shake(amount),
- *   feed(text, cls), vmAttack() }
+ *   feed(text, cls), feedFor(actor, target, text, cls) (only shown when the player is involved in Team Deathmatch), vmAttack() }
  */
 export class Abilities {
   constructor(G) {
@@ -99,7 +99,7 @@ export class Abilities {
     if (slot === 'q') {
       ent.ult = 0;
       const name = ent.weapon.abilities.q.name.toUpperCase();
-      this.G.feed(isPlayer ? `${name}!` : `⚠ AI ULTIMATE: ${name}`, isPlayer ? 'good' : 'bad');
+      this.G.feedFor(ent, null, isPlayer ? `${name}!` : `⚠ AI ULTIMATE: ${name}`, isPlayer ? 'good' : 'bad');
     } else {
       ent.cd[slot] = this.cooldownFor(ent, slot);
     }
@@ -174,7 +174,7 @@ export class Abilities {
         opp.stunT = Math.max(opp.stunT, 1.5);
         if (!(opp.juggT > 0)) opp.vel.y = 6;
         opp.grounded = false;
-        G.feed(opp === G.player ? 'STUNNED!' : 'SLAM HIT!', opp === G.player ? 'bad' : 'good');
+        G.feedFor(ent, opp, opp === G.player ? 'STUNNED!' : 'SLAM HIT!', opp === G.player ? 'bad' : 'good');
         G.applyDamage(opp, 70, ent, false);
       }
     }
@@ -241,7 +241,7 @@ export class Abilities {
   sniper_e(ent) {
     ent.reconT = 6;
     sfx.recon(this.vol(ent));
-    if (ent !== this.G.player) this.G.feed('⚠ YOU ARE REVEALED', 'bad');
+    if (this.G.opponents(ent).includes(this.G.player)) this.G.feed('⚠ YOU ARE REVEALED', 'bad');
   }
   sniper_q(ent) {
     ent.railT = 8;
@@ -277,7 +277,7 @@ export class Abilities {
         opp.grounded = false;
         opp.stunT = Math.max(opp.stunT, 0.6);
       }
-      G.feed(opp === G.player ? 'SHOCKWAVED!' : 'SHOCKWAVE HIT!', opp === G.player ? 'bad' : 'good');
+      G.feedFor(ent, opp, opp === G.player ? 'SHOCKWAVED!' : 'SHOCKWAVE HIT!', opp === G.player ? 'bad' : 'good');
       G.applyDamage(opp, 40, ent, false);
     }
   }
@@ -329,7 +329,7 @@ export class Abilities {
     G.effects.ring(ent.pos, 0x3dffa2, 2.2, 0.5);
     G.effects.burst(new THREE.Vector3(ent.pos.x, ent.pos.y + 1.2, ent.pos.z), 0x3dffa2, 24, 3);
     sfx.shield(this.vol(ent));
-    G.feed(ent === G.player ? `PATCHED UP +${Math.round(healed)}` : `⚠ AI HEALED +${Math.round(healed)}`, ent === G.player ? 'good' : 'bad');
+    G.feedFor(ent, null, ent === G.player ? `PATCHED UP +${Math.round(healed)}` : `⚠ AI HEALED +${Math.round(healed)}`, ent === G.player ? 'good' : 'bad');
   }
   shotgun_q(ent) {
     ent.breathT = 6;
@@ -380,7 +380,7 @@ export class Abilities {
       ent.stunT = Math.max(ent.stunT, 1);
       G.effects.burst(hitPos, 0x66f0ff, 14, 3);
       sfx.parry();
-      G.feed(ent === G.player ? 'PARRIED — STUNNED!' : 'PARRY!', ent === G.player ? 'bad' : 'good');
+      G.feedFor(ent, opp, ent === G.player ? 'PARRIED — STUNNED!' : 'PARRY!', ent === G.player ? 'bad' : 'good');
       return;
     }
     if (!(opp.juggT > 0) && !opp.dummy) {
@@ -394,7 +394,7 @@ export class Abilities {
     G.effects.ring(hitPos.clone().setY(opp.pos.y + 0.05), 0xffd23f, 2.2, 0.35);
     G.shake(opp === G.player ? 0.5 : 0.3);
     sfx.thud();
-    G.feed(opp === G.player ? 'CRITICALLY HIT!' : 'HOME RUN — CRIT!', opp === G.player ? 'bad' : 'good');
+    G.feedFor(ent, opp, opp === G.player ? 'CRITICALLY HIT!' : 'HOME RUN — CRIT!', opp === G.player ? 'bad' : 'good');
     G.applyDamage(opp, HOMERUN_DMG, ent, false, true);
   }
   /** Rewind: fly back along the last 4 seconds of your path and restore the health you had then. */
@@ -414,7 +414,7 @@ export class Abilities {
         ent.burnT = 0;
         G.effects.ring(ent.pos, 0x66f0ff, 2.4, 0.5);
         G.effects.burst(new THREE.Vector3(ent.pos.x, ent.pos.y + 1.1, ent.pos.z), 0x66f0ff, 24, 4);
-        if (gained > 0) G.feed(ent === G.player ? `REWOUND +${Math.round(gained)} HP` : `⚠ AI REWOUND +${Math.round(gained)} HP`, ent === G.player ? 'good' : 'bad');
+        if (gained > 0) G.feedFor(ent, null, ent === G.player ? `REWOUND +${Math.round(gained)} HP` : `⚠ AI REWOUND +${Math.round(gained)} HP`, ent === G.player ? 'good' : 'bad');
       },
     };
     sfx.recon(this.vol(ent));
@@ -523,13 +523,13 @@ export class Abilities {
     if (opp.deflectT > 0) {
       G.effects.burst(hitPos, 0x66f0ff, 14, 3);
       sfx.parry();
-      G.feed(opp === G.player ? 'HOOK DEFLECTED!' : 'HOOK DEFLECTED', opp === G.player ? 'good' : 'bad');
+      G.feedFor(p.owner, opp, opp === G.player ? 'HOOK DEFLECTED!' : 'HOOK DEFLECTED', opp === G.player ? 'good' : 'bad');
       p.phase = 'back';
       return;
     }
     G.effects.burst(hitPos, 0xff2a3a, 12, 3);
     sfx.thud();
-    G.feed(opp === G.player ? 'HOOKED!' : 'GOT HIM!', opp === G.player ? 'bad' : 'good');
+    G.feedFor(p.owner, opp, opp === G.player ? 'HOOKED!' : 'GOT HIM!', opp === G.player ? 'bad' : 'good');
     if (!(opp.juggT > 0)) {
       opp.force = { type: 'pull', owner: p.owner, t: 1.2 };
       opp.stunT = Math.max(opp.stunT, 0.5);
@@ -618,7 +618,7 @@ export class Abilities {
         ent.stunT = Math.max(ent.stunT, 1);
         G.effects.burst(hitPos, 0x66f0ff, 14, 3);
         sfx.parry();
-        G.feed(ent === G.player ? 'PARRIED — STUNNED!' : 'PARRY!', ent === G.player ? 'bad' : 'good');
+        G.feedFor(ent, opp, ent === G.player ? 'PARRIED — STUNNED!' : 'PARRY!', ent === G.player ? 'bad' : 'good');
         return;
       }
       if (f.type === 'dash' || opp.juggT > 0) {
@@ -735,13 +735,13 @@ export class Abilities {
         if (opp.deflectT > 0) {
           G.effects.burst(hitPos, 0x66f0ff, 14, 3);
           sfx.parry();
-          G.feed(opp === G.player ? 'FIRE BLOCKED!' : 'FIRE BLOCKED', opp === G.player ? 'good' : 'bad');
+          G.feedFor(p.owner, opp, opp === G.player ? 'FIRE BLOCKED!' : 'FIRE BLOCKED', opp === G.player ? 'good' : 'bad');
           continue;
         }
         G.effects.burst(hitPos, 0xff7a1a, 16, 4);
         sfx.thud();
         this.ignite(opp, p.owner);
-        G.feed(opp === G.player ? 'YOU ARE BURNING!' : 'ENEMY BURNING!', opp === G.player ? 'bad' : 'good');
+        G.feedFor(p.owner, opp, opp === G.player ? 'YOU ARE BURNING!' : 'ENEMY BURNING!', opp === G.player ? 'bad' : 'good');
         G.applyDamage(opp, FIRE_DMG, p.owner, false);
       }
     }
@@ -761,7 +761,7 @@ export class Abilities {
       if (d < FLASH_RADIUS && G.clearLine(p.pos, chest)) {
         opp.stunT = Math.max(opp.stunT, 1.3);
         if (opp === G.player) { G.flash(1); sfx.stun(); }
-        G.feed(opp === G.player ? 'FLASHED!' : 'ENEMY FLASHED!', opp === G.player ? 'bad' : 'good');
+        G.feedFor(p.owner, opp, opp === G.player ? 'FLASHED!' : 'ENEMY FLASHED!', opp === G.player ? 'bad' : 'good');
         G.applyDamage(opp, 35, p.owner, false);
       }
     }

@@ -461,3 +461,30 @@ h2 .hint { font-size: 11px; letter-spacing: 1px; color: var(--muted); opacity: 0
   .cust-panel { margin: auto; }
 }
 #menu > .picker { display: none; } /* parked until Play or Practice adopts it */
+
+/* ---------------- Team Deathmatch ---------------- */
+.score i { font-style: normal; }
+#hud.tdm .score .you { color: #3da5ff; }
+#hud.tdm .score .them { color: #ff4d5e; }
+#hud.tdm .score .you b { color: #3da5ff; }
+#hud.tdm .score .them b { color: #ff4d5e; }
+#top .enemy { transition: opacity 0.2s; }
+#top .enemy.gone { opacity: 0; }
+#feed .msg.kill { color: #ffd23f; border-color: rgba(255, 210, 63, 0.6); }
+.scr-head .mode-seg { margin-left: auto; }
+.mode-seg button { font-size: 17px; padding: 8px 16px; }
+#board {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  display: grid; grid-template-columns: 1fr 1fr; gap: 16px; width: min(760px, 92vw);
+  background: rgba(8, 10, 22, 0.9); border: 1px solid var(--line); border-radius: 14px; padding: 18px;
+}
+.board-team { border-top: 3px solid var(--tc); padding-top: 8px; }
+.board-head { display: flex; justify-content: space-between; align-items: baseline; color: var(--tc); margin-bottom: 6px; }
+.board-head b { font-size: 22px; letter-spacing: 4px; }
+.board-head span { font-size: 34px; font-weight: 700; }
+#board table { width: 100%; border-collapse: collapse; font-size: 16px; }
+#board th { text-align: left; font-size: 11px; letter-spacing: 2px; color: var(--muted); font-weight: 600; padding: 2px 6px; }
+#board td { padding: 4px 6px; border-top: 1px solid rgba(255, 255, 255, 0.06); }
+#board td:nth-child(3), #board td:nth-child(4), #board th:nth-child(3), #board th:nth-child(4) { text-align: right; width: 36px; }
+#board tr.me td { color: #ffd23f; font-weight: 700; }
+#board tr.dead td { opacity: 0.45; }

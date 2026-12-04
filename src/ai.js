@@ -53,6 +53,8 @@ export class AIController {
     const los = ctx.los();
     if (los) { this.seenT += dt; this.noLosT = 0; } else { this.seenT = 0; this.noLosT += dt; }
     const wallhack = e.railT > 0 || e.reconT > 0;
+    // direction to walk toward the target: straight at it, or along a path around walls (big maps)
+    const [px, pz] = !los && ctx.nav ? ctx.nav() : [nx, nz];
     if (e.stunT > 0) return out;
 
     // ---- aiming: aim point lags behind the target (strafing makes the bot miss) ----
@@ -94,7 +96,7 @@ export class AIController {
         out.moveX = -nz * this.strafeDir; // circle and wait out the deflect
         out.moveZ = nx * this.strafeDir;
       } else if (dist > 1.3) {
-        out.moveX = nx; out.moveZ = nz;
+        out.moveX = px; out.moveZ = pz;
         if (t.weapon.type === 'gun' && dist > 4) {
           const zig = Math.sin(this.time * d.zigFreq) * 0.9;
           out.moveX += -nz * zig;
@@ -115,7 +117,7 @@ export class AIController {
     // ---- ranged: keep preferred distance, strafe, shoot ----
     const [minD, maxD] = w.id === 'sniper' ? [14, 30] : w.id === 'shotgun' ? [2.5, 7] : [6, 13];
     if (this.noLosT > 1.2 && !(e.railT > 0)) {
-      out.moveX = nx; out.moveZ = nz; // go find the target
+      out.moveX = px; out.moveZ = pz; // go find the target
     } else {
       const radial = dist < minD ? -1 : dist > maxD ? 1 : 0;
       const strafeAmt = w.id === 'sniper' && this.aimT > 0 ? 0.3 : 1;

@@ -107,6 +107,10 @@ const RESPAWN_TIME = 4, SPAWN_SHIELD = 1.5;
 const tdmBots = [];   // all bots in the current Team Deathmatch (both teams)
 const tdm = { score: [0, 0], limit: 20 };
 let lastFoe = null, lastFoeT = -99; // enemy shown in the top health bar (Team Deathmatch)
+const ASSIST_WINDOW = 10;   // damage within this many seconds before a kill earns an assist
+const SAVE_HP = 0.1, SAVE_WINDOW = 4; // heal someone under 10% HP and they survive 4s more = ally saved
+let gameT = 0;              // seconds of play (pauses don't count)
+const saves = [];           // pending saves: { target, healer, life, t }
 
 /** Per-bot AI context: who it's fighting, line of sight, and a path around walls. */
 function setupBot(b) {
@@ -647,14 +651,15 @@ function startTdm() {
     b.botWeapon = picks[b.team][k % picks[b.team].length];
     b.name = names[i % names.length];
     b.inMatch = true;
-    b.kills = b.deaths = b.healed = 0;
+    b.kills = b.deaths = b.healed = b.assists = b.saves = 0;
     b.ult = 0;
   });
   setMode('tdm');
   clearDmgNumbers();
   tdm.score = [0, 0];
   tdm.limit = +settings.killLimit || 20;
-  player.kills = player.deaths = player.healed = 0;
+  player.kills = player.deaths = player.healed = player.assists = player.saves = 0;
+  saves.length = 0;
   player.ult = 0;
   pending = [];
   effects.clear();
@@ -713,6 +718,25 @@ function spawnFighter(ent, weaponId, slot = null) {
   }
 }
 
+/** Credit "ally saved" when a teammate healed at under 10% HP survives the next few seconds. */
+function updateSaves(dt) {
+  for (let i = saves.length - 1; i >= 0; i--) {
+    const sv = saves[i];
+    if (!sv.target.alive || sv.target.lifeId !== sv.life) { saves.splice(i, 1); continue; }
+    sv.t -= dt;
+    if (sv.t > 0) continue;
+    saves.splice(i, 1);
+    sv.healer.saves = (sv.healer.saves || 0) + 1;
+    if (sv.healer === player) {
+      feed(`💚 ALLY SAVED · ${sv.target.name}`, 'good kill');
+      showCenter('ALLY SAVED', sv.target.name, 'win', 1.0);
+      sfx.ultReady();
+    } else if (sv.target === player) {
+      feed(`💚 SAVED BY ${sv.healer.name.toUpperCase()}`, 'good');
+    }
+  }
+}
+
 function updateRespawns(dt) {
   for (const f of fighters()) {
     f.spawnT = Math.max(0, (f.spawnT || 0) - dt);
@@ -734,6 +758,12 @@ function onTdmKill(victim, killer, head) {
   if (valid) {
     killer.kills = (killer.kills || 0) + 1;
     tdm.score[killer.team]++;
+  }
+  // assists: everyone else on the other team who hurt the victim recently
+  for (const [a, t] of victim.dmgBy) {
+    if (a === killer || a === victim || a.team === victim.team || gameT - t > ASSIST_WINDOW) continue;
+    a.assists = (a.assists || 0) + 1;
+    if (a === player) { feed(`🤝 ASSIST · ${victim.name}`, 'good'); sfx.hitmark(); }
   }
   const kn = valid ? killer.name : '💀';
   const icon = valid ? killer.weapon.icon : '';
@@ -761,10 +791,10 @@ function showBoard(on) {
   if (!on || mode !== 'tdm') { el.classList.add('hidden'); return; }
   const rows = (team) => fighters().filter((f) => f.team === team)
     .sort((a, b) => (b.kills || 0) - (a.kills || 0))
-    .map((f) => `<tr class="${f === player ? 'me' : ''}${f.alive ? '' : ' dead'}"><td>${f.weapon.icon}</td><td>${f.name}</td><td>${f.kills || 0}</td><td>${f.deaths || 0}</td><td>${Math.round(f.healed || 0) || ''}</td></tr>`).join('');
+    .map((f) => `<tr class="${f === player ? 'me' : ''}${f.alive ? '' : ' dead'}"><td>${f.weapon.icon}</td><td>${f.name}</td><td>${f.kills || 0}</td><td>${f.assists || 0}</td><td>${f.deaths || 0}</td><td>${Math.round(f.healed || 0) || ''}</td><td>${f.saves || ''}</td></tr>`).join('');
   el.innerHTML = [0, 1].map((t) => `<div class="board-team" style="--tc:${TEAM[t].css}">
     <div class="board-head"><b>${TEAM[t].name}</b><span>${tdm.score[t]}</span></div>
-    <table><tr><th></th><th>Fighter</th><th>K</th><th>D</th><th>Heal</th></tr>${rows(t)}</table></div>`).join('');
+    <table><tr><th></th><th>Fighter</th><th>K</th><th>A</th><th>D</th><th>Heal</th><th title="Allies saved">Saves</th></tr>${rows(t)}</table></div>`).join('');
   el.classList.remove('hidden');
 }
 
@@ -904,7 +934,8 @@ function endMatch() {
   ui.endTitle.textContent = won ? 'VICTORY' : 'DEFEAT';
   ui.endTitle.className = won ? 'win' : 'lose';
   ui.endSub.textContent = mode === 'tdm'
-    ? `${TEAM[0].name} ${tdm.score[0]} — ${tdm.score[1]} ${TEAM[1].name}  ·  You: ${player.kills} kills, ${player.deaths} deaths`
+    ? `${TEAM[0].name} ${tdm.score[0]} — ${tdm.score[1]} ${TEAM[1].name}  ·  You: ${player.kills} kills, ${player.assists} assists, ${player.deaths} deaths` +
+      (player.saves ? `, ${player.saves} allies saved` : '')
     : `You ${score.player} — ${score.ai} AI  ·  ${settings.difficulty.toUpperCase()}`;
   ui.hud.classList.add('hidden');
   ui.end.classList.remove('hidden');
@@ -1174,6 +1205,10 @@ function heal(target, amount, healer, quiet = false) {
   if (!target.alive || state !== 'playing' || target.dummy) return 0;
   const got = Math.min(amount, target.maxHealth - target.health);
   if (got <= 0) return 0;
+  if (mode === 'tdm' && healer && healer !== target && target.health < target.maxHealth * SAVE_HP &&
+      !saves.some((sv) => sv.target === target && sv.healer === healer && sv.life === target.lifeId)) {
+    saves.push({ target, healer, life: target.lifeId, t: SAVE_WINDOW });
+  }
   target.health += got;
   if (healer && healer !== target) addUlt(healer, got * ULT_RATE.healed);
   if (healer) healer.healed = (healer.healed || 0) + got;
@@ -1278,6 +1313,7 @@ function applyDamage(target, dmg, attacker, head, crit = false) {
   }
   target.health = Math.max(0, target.health - rem);
   target.lastHurtT = 0;
+  if (attacker && attacker !== target && attacker.team !== target.team && target.dmgBy) target.dmgBy.set(attacker, gameT);
   const charge = Math.min(dmg, 100);
   if (attacker && attacker !== target) addUlt(attacker, charge * ULT_RATE.dealt);
   addUlt(target, charge * ULT_RATE.taken);
@@ -2024,6 +2060,7 @@ function updateHUD(dt) {
 
 function update(dt) {
   stateT -= dt;
+  if (state === 'playing') gameT += dt;
   if (state === 'countdown') {
     const n = Math.ceil(stateT);
     if (n !== lastBeep && n > 0) {
@@ -2053,7 +2090,7 @@ function update(dt) {
     for (const b of activeBots()) updateBot(b, dt);
     separateAll();
     updateMelee(dt);
-    if (mode === 'tdm') updateRespawns(dt);
+    if (mode === 'tdm') { updateRespawns(dt); updateSaves(dt); }
   } else if (state === 'roundEnd') {
     updatePlayer(dt, false);
     for (const b of activeBots()) { moveEntity(b, 0, 0, 0, false, dt); b.laser.visible = false; }

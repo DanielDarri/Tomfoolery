@@ -486,7 +486,7 @@ h2 .hint { font-size: 11px; letter-spacing: 1px; color: var(--muted); opacity: 0
 #board table { width: 100%; border-collapse: collapse; font-size: 16px; }
 #board th { text-align: left; font-size: 11px; letter-spacing: 2px; color: var(--muted); font-weight: 600; padding: 2px 6px; }
 #board td { padding: 4px 6px; border-top: 1px solid rgba(255, 255, 255, 0.06); }
-#board td:nth-child(3), #board td:nth-child(4), #board th:nth-child(3), #board th:nth-child(4) { text-align: right; width: 36px; }
+#board td:nth-child(n+3), #board th:nth-child(n+3) { text-align: right; width: 34px; }
 #board tr.me td { color: #ffd23f; font-weight: 700; }
 #board tr.dead td { opacity: 0.45; }
 
@@ -494,5 +494,7 @@ h2 .hint { font-size: 11px; letter-spacing: 1px; color: var(--muted); opacity: 0
 .dmg.heal { color: #7dffb0; font-size: 20px; }
 #tint.heal { opacity: 1; box-shadow: inset 0 0 110px rgba(125, 255, 176, 0.45); }
 .pill.heal { color: #7dffb0; border-color: rgba(125, 255, 176, 0.55); }
-#board td:nth-child(5), #board th:nth-child(5) { text-align: right; width: 54px; color: #7dffb0; }
+#board td:nth-child(6), #board th:nth-child(6) { width: 50px; color: #7dffb0; }
+#board td:nth-child(7), #board th:nth-child(7) { width: 46px; color: #7dffb0; }
+#board { width: min(860px, 94vw); }
 .roster { grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); }

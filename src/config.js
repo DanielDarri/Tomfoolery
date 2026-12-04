@@ -107,16 +107,16 @@ export const WEAPONS = {
   },
   laptop: {
     id: 'laptop', name: 'Laptop', icon: '💻', type: 'gun', support: true,
-    proj: { speed: 50, damage: 12, heal: 24 }, // keycaps: hurt enemies, heal teammates (healing is worth more)
+    proj: { speed: 50, damage: 12, heal: 34 }, // keycaps: hurt enemies, heal teammates (healing is worth more)
     cooldown: 0.16, auto: true, mag: 20, reload: 1.5, spread: 0.008, moveSpread: 0.008,
     speedMult: 1.1, maxHealth: 225, tracer: 0x76ff03,
     role: 'Vibe Coder', color: '#76ff03',
-    desc: 'Support. Fires keycaps: 12 damage to enemies, 24 healing to teammates you hit. Keeps the team alive and fast.',
+    desc: 'Support. Fires keycaps: 12 damage to enemies, 34 healing to teammates. Healing keycaps curve toward teammates. Keeps the team alive and fast.',
     stats: { damage: 3, speed: 7, health: 4.5, range: 7 },
-    extra: { key: 'LMB', icon: '⌨️', name: 'Keycaps', desc: 'Projectiles that heal teammates for 24 and hit enemies for 12. Aim at a teammate to heal them.' },
+    extra: { key: 'LMB', icon: '⌨️', name: 'Keycaps', desc: 'Projectiles that heal teammates for 34 and hit enemies for 12. They curve toward hurt teammates near their path.' },
     abilities: {
       shift: { name: 'Alt+Tab', icon: '🔀', cd: 6, desc: 'Teleport 9m in your move direction (stops at walls).' },
-      e: { name: 'Hotfix', icon: '🩹', cd: 12, desc: 'Heal yourself and every teammate within 10m for 80 HP and clear burning and stuns.' },
+      e: { name: 'Hotfix', icon: '🩹', cd: 12, desc: 'Heal yourself and every teammate within 12m for 110 HP and clear burning and stuns.' },
       q: { name: 'Overclock', icon: '⚡', desc: '7s: your whole team attacks 40% faster (swings, fire rate, reloads, beams).' },
     },
   },

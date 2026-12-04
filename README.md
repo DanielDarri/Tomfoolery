@@ -31,7 +31,7 @@ The title screen has three options, each with its own settings:
 | Sniper | 200 | -15% | 80 body damage, 175 headshot, right-click to scope |
 | Hammer | 400 | +15% | 90 damage overhead slam, slow swings |
 | Bat | 300 | +25% | 70 damage melee |
-| Laptop (support) | 225 | +10% | Keycap projectiles: **12 damage to enemies, 24 healing to teammates**, 20-key mag |
+| Laptop (support) | 225 | +10% | Keycap projectiles: **12 damage to enemies, 34 healing to teammates**, 20-key mag. Healing keycaps curve toward hurt teammates near their path and have a generous hit area on teammates |
 | Staff (healer) | 275 | -15% | Hold to channel a 18m life beam: **55 HP/s healing to a teammate** or 30 DPS to an enemy. Passive **Deep Roots**: stand still 1s for +50% healing and 8 HP/s regen |
 | Shotgun | 500 | -10% | Large (1.25x size and hitbox). LMB blast: 10 pellets x 15, full damage to 5m, down to 25% at 16m. RMB choke shot: 6 tight pellets x 10, no falloff to 20m. 6 shells |
 
@@ -47,7 +47,7 @@ Shift and E are on cooldowns. Q is the ultimate: it charges over time and from d
 | Hammer | **Shockwave** (6s): ground slam in front, 40 dmg + knockback + short stun | **Fire Wave** (9s): 3m-wide wall of fire rolls 20m forward, 30 dmg + 24 burn over 3s | **Juggernaut**: 7s stun/knockback immunity, 40% damage reduction, +30% speed, swings hit all around |
 | Shotgun | **Chain Hook** (7s): 22m hook, 20 dmg and yanks the enemy to you | **Patch Up** (16s): instantly heal 120 HP | **Dragon's Breath**: 6s of no reloading, 40% faster pumps, every hit sets the target on fire |
 | Bat | **Boomerang** (6s): flies 18m where you aim and comes back, 35 dmg each way | **Home Run** (12s): dash to the nearest enemy within 10m, 110 crit dmg + knockback + stun | **Rewind**: fly back along your last 4 seconds and restore the health you had then; untouchable while rewinding |
-| Laptop | **Alt+Tab** (6s): teleport 9m in your move direction | **Hotfix** (12s): heal yourself and teammates within 10m for 80, clear burn and stun | **Overclock**: 7s, the whole team attacks 40% faster (swings, fire rate, reloads, beams) |
+| Laptop | **Alt+Tab** (6s): teleport 9m in your move direction | **Hotfix** (12s): heal yourself and teammates within 12m for 110, clear burn and stun | **Overclock**: 7s, the whole team attacks 40% faster (swings, fire rate, reloads, beams) |
 | Staff | **Healing Totem** (12s): totem heals teammates in 8m for 20 HP/s for 10s | **Barrier** (10s): 5m wall of vines for 5s that blocks every shot, both ways | **Sanctuary**: 7s grove (9m), teammates inside heal 40 HP/s and take 30% less damage |
 | Sniper | **Grapple** (7s): zip to the surface you aim at (30m) | **Recon Pulse** (12s): see the enemy through walls for 6s | **Railgun**: 8s of wall-piercing shots, faster bolt, enemy revealed |
 
@@ -67,7 +67,9 @@ You and AI teammates (blue) against an AI team (red) on **Winter Plaza**, a 96×
 
 - First team to the kill limit wins. Dead fighters respawn after 4s at their base with 1.5s of spawn protection.
 - While dead, press **1–9** to pick a different fighter for your next life.
-- Hold **Tab** for the scoreboard (kills and deaths per fighter).
+- Hold **Tab** for the scoreboard: kills, assists, deaths, healing done and allies saved.
+- **Assist**: you damaged someone in the 10 seconds before a teammate killed them.
+- **Ally saved**: you healed a teammate while they were under 10% HP, and they survived the next 4 seconds.
 - Teammates have a blue marker over their heads that shows through walls; enemies have a red one. Visors glow in team colors.
 - Bots find their way around the map with grid pathfinding (A*) and pick the nearest enemy they can see.
 

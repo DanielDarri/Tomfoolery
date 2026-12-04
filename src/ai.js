@@ -141,7 +141,7 @@ export class AIController {
       // keycaps / life beam: fire whenever lined up (teammate = heal, enemy = damage)
       const aimOff = this.aimPoint.distanceTo(this.tp) / dist;
       const inRange = w.beam ? dist < w.beam.range - 1 : dist < 40;
-      if (canShoot && inRange && (w.beam || e.cooldown <= 0) && aimOff < (w.beam ? 0.4 : 0.15) && facingErr < 0.35) out.attack = true;
+      if (canShoot && inRange && (w.beam || e.cooldown <= 0) && aimOff < (w.beam || ally ? 0.4 : 0.15) && facingErr < (ally ? 0.5 : 0.35)) out.attack = true;
     } else if (w.id === 'shotgun') {
       // blast up close, choke shot at range
       const aimOff = this.aimPoint.distanceTo(this.tp) / dist;
@@ -206,7 +206,7 @@ export class AIController {
         break;
       case 'laptop': {
         const ally = t.team === e.team;
-        const hurt = ctx.alliesHurt ? ctx.alliesHurt(10, 0.6) : 0;
+        const hurt = ctx.alliesHurt ? ctx.alliesHurt(12, 0.6) : 0;
         if (ready('q') && (ally || (los && dist < 25)) && roll()) return { slot: 'q' };
         if (ready('e') && (hurt >= 2 || e.health < e.maxHealth * 0.5) && roll()) return { slot: 'e' };
         if (ready('shift') && roll()) {

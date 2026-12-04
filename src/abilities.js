@@ -30,6 +30,8 @@ export function resetAbilities(ent, keepUlt = true) {
   ent.hist = [];   // Bat: recent positions + health for Rewind
   ent.histT = 0;
   ent.overclockT = 0; // Laptop ult: faster attacks
+  ent.dmgBy = new Map(); // attacker -> game time of their last hit this life (for assists)
+  ent.lifeId = (ent.lifeId || 0) + 1;
   ent.stillT = 0;     // Staff passive: time spent standing still
   ent.beamTarget = null;
   ent.beamTick = 0;
@@ -405,13 +407,33 @@ export class Abilities {
   }
   updateKey(p, dt, playing) {
     const G = this.G;
-    const w = p.owner.weapon.proj || { speed: 50, damage: 12, heal: 24 };
+    const w = p.owner.weapon.proj || { speed: 50, damage: 12, heal: 34 };
     const len = w.speed * dt;
     p.age += dt;
-    // check people first, then walls
+    // healing keycaps home in on a teammate near their path, so healing doesn't need pixel aim
+    const chest = new THREE.Vector3(), to = new THREE.Vector3();
+    let homeOn = null, homeD = KEY_HOME_RANGE;
+    for (const a of G.allies(p.owner)) {
+      if (a === p.owner || !a.alive || a.dummy || a.health >= a.maxHealth) continue;
+      to.set(a.pos.x, a.pos.y + 1.1 * sizeOf(a), a.pos.z).sub(p.pos);
+      const d = to.length();
+      if (d < homeD && to.dot(p.dir) / d > KEY_HOME_COS) { homeD = d; homeOn = a; }
+    }
+    if (homeOn) {
+      to.set(homeOn.pos.x, homeOn.pos.y + 1.1 * sizeOf(homeOn), homeOn.pos.z).sub(p.pos).normalize();
+      p.dir.lerp(to, Math.min(1, KEY_TURN * dt)).normalize();
+    }
+    // check people first, then walls. Teammates have a generous hit radius, enemies use real hitboxes.
     let hitEnt = null, hitD = len;
     for (const e of G.entities()) {
       if (e === p.owner || !e.alive) continue;
+      if (e.team === p.owner.team && !e.dummy) {
+        chest.set(e.pos.x, e.pos.y + 1.0 * sizeOf(e), e.pos.z);
+        const along = Math.max(0, Math.min(len, to.subVectors(chest, p.pos).dot(p.dir)));
+        const miss = to.copy(p.pos).addScaledVector(p.dir, along).distanceTo(chest);
+        if (miss < KEY_ALLY_RADIUS * sizeOf(e) && along <= hitD) { hitD = along; hitEnt = e; }
+        continue;
+      }
       const h = rayVsEntity(p.pos, p.dir, e);
       if (h && h.dist <= hitD) { hitD = h.dist; hitEnt = e; }
     }
@@ -972,7 +994,9 @@ export class Abilities {
 
 const HOOK_SPEED = 55, HOOK_RANGE = 22;
 const PATCH_HEAL = 120;
-const BLINK_DIST = 9, HOTFIX_RADIUS = 10, HOTFIX_HEAL = 80, OVERCLOCK_TIME = 7, KEY_LIFE = 1.4;
+const BLINK_DIST = 9, HOTFIX_RADIUS = 12, HOTFIX_HEAL = 110, OVERCLOCK_TIME = 7, KEY_LIFE = 1.4;
+// keycap healing assist: home on teammates within 7m and ~30° of the flight path; big hit radius on teammates
+const KEY_HOME_RANGE = 7, KEY_HOME_COS = Math.cos(0.5), KEY_TURN = 9, KEY_ALLY_RADIUS = 0.75;
 const TOTEM_TIME = 10, TOTEM_RADIUS = 8, TOTEM_HPS = 20;
 const BARRIER_TIME = 5, SANCTUARY_TIME = 7, SANCTUARY_RADIUS = 9, SANCTUARY_HPS = 40;
 const ROOT_REGEN = 8, ROOT_BONUS = 1.5;

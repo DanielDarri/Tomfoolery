@@ -45,7 +45,7 @@ function useArena(a) {
   const big = a === tdmArena;
   scene.fog.near = big ? 45 : 35;
   scene.fog.far = big ? 150 : 90;
-  scene.background.set(big ? 0x121a30 : 0x0b0e1c);
+  scene.background.set(big ? 0x121a30 : a === duelArena ? 0x15112a : 0x0b0e1c);
   scene.fog.color.copy(scene.background);
   if (big && !nav) nav = new NavGrid(tdmArena.colliders, tdmArena.half);
 }
@@ -2103,6 +2103,7 @@ function update(dt) {
   abilities.update(dt, state === 'playing');
   for (const b of activeBots()) updateBotVisual(b, dt);
   if (mode === 'tdm') followSun();
+  arena.update?.(dt);
   effects.update(dt);
   updateHUD(dt);
 }

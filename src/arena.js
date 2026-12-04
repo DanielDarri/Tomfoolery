@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildNeonCity } from './city.js';
 
 function gridTexture(pal = { a: '#1a1f33', b: '#1f2540', line: '#2f3a5e', edge: '#4a5c9a' }) {
   const c = document.createElement('canvas');
@@ -103,11 +104,14 @@ export function buildArena(scene, layout = 'duel') {
   if (tdm) floor.material.map.repeat.set(12, 12);
 
   // Perimeter walls
-  const H = HALF + 0.5, WH = tdm ? 7 : 5;
-  addBox(0, -H, SIZE + 2, WH, 1, wallMat, 0, trimBlue);
-  addBox(0, H, SIZE + 2, WH, 1, wallMat, 0, trimPink);
-  addBox(-H, 0, 1, WH, SIZE, wallMat, 0, trimBlue);
-  addBox(H, 0, 1, WH, SIZE, wallMat, 0, trimPink);
+  const city = !tdm && !practice;
+  const H = HALF + 0.5, WH = tdm ? 7 : city ? 14 : 5; // city: walls sit hidden inside the building facades
+  const walls = [
+    addBox(0, -H, SIZE + 2, WH, 1, wallMat, 0, city ? null : trimBlue),
+    addBox(0, H, SIZE + 2, WH, 1, wallMat, 0, city ? null : trimPink),
+    addBox(-H, 0, 1, WH, SIZE, wallMat, 0, city ? null : trimBlue),
+    addBox(H, 0, 1, WH, SIZE, wallMat, 0, city ? null : trimPink),
+  ];
 
   if (tdm) return buildWinterPlaza({ group, colliders, meshes, addBox, wallMat, pillarMat, coverMat, crateMat, HALF });
 
@@ -135,20 +139,8 @@ export function buildArena(scene, layout = 'duel') {
     };
   }
 
-  // Point-symmetric layout so both spawns are fair: (x,z) mirrors to (-x,-z)
-  const sym = (fn) => { fn(1); fn(-1); };
-  addBox(0, 0, 3, 4, 3, pillarMat, 0, trimBlue);                               // center block
-  sym((s) => addBox(-7 * s, -8 * s, 5, 2.2, 0.7, coverMat, 0, s > 0 ? trimBlue : trimPink)); // long cover walls
-  sym((s) => addBox(9 * s, -4 * s, 0.7, 2.2, 4, coverMat, 0, s > 0 ? trimBlue : trimPink));
-  sym((s) => addBox(-13 * s, -3 * s, 1.4, 4, 1.4, pillarMat));                 // pillars
-  sym((s) => addBox(6 * s, -14 * s, 1.4, 4, 1.4, pillarMat));
-  // Crates (1m tall: jumpable, headshots possible over them)
-  sym((s) => addBox(-3 * s, -11 * s, 1.6, 1, 1.6, crateMat));
-  sym((s) => addBox(4 * s, -5 * s, 1.4, 1, 1.4, crateMat));
-  sym((s) => {
-    addBox(13 * s, -13 * s, 1.8, 1, 1.8, crateMat);
-    addBox(13.3 * s, -13.3 * s, 1.1, 0.8, 1.1, crateMat, 1);                  // stacked perch
-  });
+  for (const w of walls) w.visible = false;
+  const update = buildNeonCity({ group, colliders, meshes, floor, HALF, trimBlue, trimPink });
 
   return {
     group,
@@ -156,6 +148,7 @@ export function buildArena(scene, layout = 'duel') {
     meshes,
     half: HALF + 0.4,
     spawns: [new THREE.Vector3(0, 0, -17), new THREE.Vector3(0, 0, 17)],
+    update,
   };
 }
 

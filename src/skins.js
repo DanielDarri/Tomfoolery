@@ -37,6 +37,10 @@ export const LOOKS = {
     name: 'Grove Keeper', blurb: 'Leaf crown, long white hair and a mossy robe with a rope belt.',
     shirt: 0x3f6b3a, sleeves: 0x3f6b3a, pants: 0x2f4a2a, skin: 0xe8c4a0, hair: 'leafcrown', hairColor: 0xe8e8e0, gear: 'robe', accent: 0x8d6e3f,
   },
+  spinner: {
+    name: 'Ringmaster', blurb: 'Tall top hat, waxed mustache and a red tailcoat with gold buttons.',
+    shirt: 0xb3202a, sleeves: 0xb3202a, pants: 0xf2ede0, skin: 0xe8b890, hair: 'tophat', hairColor: 0x2a1a12, gear: 'tailcoat', accent: 0xd4a637,
+  },
   bat: {
     name: 'Varsity', blurb: 'Backwards cap, teal hair and a pink-and-white letter jacket.',
     shirt: 0xe8508e, sleeves: 0xf4f4f4, pants: 0x2b2f45, skin: 0xf0c2a0, hair: 'cap', hairColor: 0x2ad0c0, gear: 'varsity', accent: 0xffffff,

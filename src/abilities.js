@@ -400,6 +400,7 @@ export class Abilities {
   }
   /** Primary fire: a keycap that flies along the aim ray. */
   fireKey(ent, origin, dir, muzzle) {
+    if (ent.weapon.proj && ent.weapon.proj.ball) return this.fireBall(ent, origin, dir, muzzle);
     const mesh = makeKeycap();
     mesh.position.copy(muzzle);
     this.G.scene.add(mesh);
@@ -463,6 +464,149 @@ export class Abilities {
     p.mesh.rotation.x += dt * 14;
     p.mesh.rotation.y += dt * 9;
     return p.t <= 0;
+  }
+
+  // ------------------------------------------------------------ Spinner
+  /** Spin Step: a pistol-style roll that also catches both balls. */
+  spinner_shift(ent, opt) {
+    const [dx, dz] = opt.dir || fwd(ent);
+    ent.force = { type: 'roll', vx: dx * 20, vz: dz * 20, t: 0.35 };
+    ent.ammo = ent.weapon.mag;
+    ent.reloadT = 0;
+    this.G.effects.ring(ent.pos, 0xe0b040, 1.2, 0.3);
+    sfx.dash(this.vol(ent) * 0.7);
+    if (ent === this.G.player) sfx.reload();
+  }
+  /** Vortex Ball: lobbed like the flashbang, becomes a pulling zone where it lands. */
+  spinner_e(ent, opt) {
+    const pos = new THREE.Vector3(ent.pos.x, ent.pos.y + EYE - 0.1, ent.pos.z);
+    const vel = new THREE.Vector3();
+    if (opt.target) {
+      const t = opt.target;
+      const dx = t.x - pos.x, dz = t.z - pos.z;
+      const dist = Math.max(1, Math.hypot(dx, dz));
+      const time = dist / 18;
+      vel.set((dx / dist) * 18, (t.y + 0.5 - pos.y) / time + 0.5 * 18 * time, (dz / dist) * 18);
+    } else {
+      const o = new THREE.Vector3(), d = new THREE.Vector3();
+      this.G.aimRay(ent, o, d);
+      vel.copy(d).multiplyScalar(20);
+      vel.y += 3;
+    }
+    pos.addScaledVector(vel.clone().normalize(), 0.5);
+    const mesh = makeSteelBall(false);
+    mesh.position.copy(pos);
+    this.G.scene.add(mesh);
+    this.projectiles.push({ kind: 'vortexBall', owner: ent, pos, vel, t: 1.5, mesh });
+    sfx.throw(this.vol(ent));
+    if (ent === this.G.player) this.G.vmAttack();
+  }
+  spinner_q(ent) {
+    ent.stormT = PERFECT_SPIN_TIME; // shares Deadeye's timer: no ammo use, faster throws (see gunCooldown)
+    ent.ammo = ent.weapon.mag;
+    ent.reloadT = 0;
+    sfx.ult(this.vol(ent));
+  }
+  fireBall(ent, origin, dir, muzzle) {
+    const gold = ent.stormT > 0;
+    const mesh = makeSteelBall(gold);
+    mesh.position.copy(muzzle);
+    this.G.scene.add(mesh);
+    const w = ent.weapon.proj;
+    this.projectiles.push({
+      kind: 'ball', owner: ent, pos: origin.clone(), dir: dir.clone(), drawPos: muzzle.clone(),
+      speed: w.speed, damage: w.damage, gold, bounces: 1, t: BALL_LIFE, mesh, age: 0,
+    });
+    sfx.throw(this.vol(ent));
+  }
+  updateBall(p, dt, playing) {
+    const G = this.G;
+    p.age += dt;
+    p.dir.y -= BALL_DROP * dt; // a slight arc
+    p.dir.normalize();
+    if (p.gold) { // Perfect Spin: curve toward the enemy closest to the flight path
+      const to = new THREE.Vector3();
+      let best = null, bestDot = Math.cos(0.6);
+      for (const opp of G.opponents(p.owner)) {
+        if (!opp.alive) continue;
+        to.set(opp.pos.x, opp.pos.y + 1.1 * sizeOf(opp), opp.pos.z).sub(p.pos);
+        const d = to.length();
+        if (d > 30) continue;
+        const dot = to.dot(p.dir) / d;
+        if (dot > bestDot) { bestDot = dot; best = to.clone().divideScalar(d); }
+      }
+      if (best) p.dir.lerp(best, Math.min(1, 7 * dt)).normalize();
+    }
+    const len = p.speed * dt;
+    let hitEnt = null, hitD = len, head = false;
+    for (const opp of G.opponents(p.owner)) {
+      if (!opp.alive) continue;
+      const h = rayVsEntity(p.pos, p.dir, opp);
+      if (h && h.dist <= hitD) { hitD = h.dist; hitEnt = opp; head = h.part === 'head'; }
+    }
+    const wall = G.worldHit(p.pos, p.dir, len);
+    if (wall && (!hitEnt || wall.distance < hitD)) {
+      G.effects.burst(wall.point, p.gold ? 0xffd23f : 0xdfe5ee, 6, 2);
+      if (p.bounces <= 0 || !wall.face) return true;
+      p.bounces--;
+      const n = wall.face.normal.clone().transformDirection(wall.object.matrixWorld);
+      p.dir.reflect(n);
+      p.pos.copy(wall.point).addScaledVector(n, 0.05);
+      p.drawPos.copy(p.pos);
+      sfx.parry(this.vol(p.owner) * 0.35); // metallic clink
+      p.mesh.position.copy(p.pos);
+      return p.t <= 0;
+    }
+    if (hitEnt) {
+      const at = p.pos.clone().addScaledVector(p.dir, hitD);
+      if (!playing) return true;
+      if (hitEnt.deflectT > 0) { // sword Deflect: the ball flies back at its thrower
+        G.effects.burst(at, 0x66f0ff, 12, 3);
+        sfx.deflect();
+        p.owner = hitEnt;
+        p.dir.negate();
+        p.pos.copy(at).addScaledVector(p.dir, 0.3);
+        p.drawPos.copy(p.pos);
+        p.bounces = 0;
+        return false;
+      }
+      G.effects.burst(at, p.gold ? 0xffd23f : 0xff2a3a, 10, 3);
+      sfx.thud(this.vol(p.owner));
+      const jolt = p.gold ? GOLD_STUN : BALL_JOLT;
+      if (!hitEnt.dummy) hitEnt.stunT = Math.max(hitEnt.stunT, jolt);
+      G.applyDamage(hitEnt, p.damage * (head ? p.owner.weapon.headMult || 1 : 1), p.owner, head);
+      return true;
+    }
+    p.pos.addScaledVector(p.dir, len);
+    // draw it leaving the hand, converging onto the aim ray (like keycaps)
+    p.drawPos.lerp(p.pos, Math.min(1, p.age * 6));
+    p.drawPos.addScaledVector(p.dir, len);
+    p.mesh.position.copy(p.drawPos);
+    p.mesh.rotation.y += dt * 40;
+    return p.t <= 0;
+  }
+  updateVortexBall(p, dt) {
+    const G = this.G;
+    p.vel.y -= 18 * dt;
+    const step = p.vel.clone().multiplyScalar(dt);
+    const len = step.length();
+    let land = p.t <= 0;
+    if (len > 0) {
+      const hit = G.worldHit(p.pos, step.clone().divideScalar(len), len);
+      if (hit) { p.pos.copy(hit.point).addScaledVector(step, -0.15 / len); land = true; }
+      else p.pos.add(step);
+    }
+    if (p.pos.y <= 0.3) { p.pos.y = 0.3; land = true; }
+    p.mesh.position.copy(p.pos);
+    p.mesh.rotation.y += dt * 30;
+    if (!land) return false;
+    const mesh = makeVortex();
+    mesh.position.copy(p.pos);
+    G.scene.add(mesh);
+    this.zones.push({ kind: 'vortex', owner: p.owner, pos: p.pos.clone(), t: VORTEX_TIME, mesh, tick: VORTEX_TICK, age: 0 });
+    G.effects.ring(p.pos.clone().setY(Math.max(0.05, p.pos.y - 0.25)), 0xe0b040, VORTEX_RADIUS, 0.5);
+    sfx.explode(this.vol(p.owner) * 0.5);
+    return true;
   }
 
   // ------------------------------------------------------------ Staff (healer)
@@ -543,6 +687,31 @@ export class Abilities {
           }
         } else {
           z.mesh.userData.orb.position.y = 1.55 + Math.sin(z.t * 4) * 0.06;
+        }
+      } else if (z.kind === 'vortex') {
+        z.age += dt;
+        z.mesh.rotation.y += dt * 9;
+        z.mesh.scale.setScalar(Math.min(1, z.age / 0.2) * fade);
+        z.tick -= dt;
+        const tick = z.tick <= 0;
+        if (tick) z.tick += VORTEX_TICK;
+        for (const opp of G.opponents(z.owner)) {
+          if (!opp.alive) continue;
+          const dx = z.pos.x - opp.pos.x, dz = z.pos.z - opp.pos.z, d = Math.hypot(dx, dz);
+          if (d > VORTEX_RADIUS || Math.abs(opp.pos.y - z.pos.y) > 2.5) continue;
+          if (!(opp.juggT > 0) && !opp.dummy && d > 0.6) { // drag toward the centre; walls are resolved by the normal collision pass
+            const pull = Math.min(d - 0.6, VORTEX_PULL * dt);
+            opp.pos.x += (dx / d) * pull;
+            opp.pos.z += (dz / d) * pull;
+          }
+          if (tick && playing) {
+            G.effects.burst(new THREE.Vector3(opp.pos.x, opp.pos.y + 1, opp.pos.z), 0xe0b040, 4, 2);
+            G.applyDamage(opp, VORTEX_DMG, z.owner, false);
+          }
+        }
+        if (Math.random() < dt * 25) {
+          const a = Math.random() * Math.PI * 2, r = VORTEX_RADIUS * (0.4 + Math.random() * 0.6);
+          G.effects.burst(new THREE.Vector3(z.pos.x + Math.cos(a) * r, z.pos.y, z.pos.z + Math.sin(a) * r), 0xe0b040, 1, 1);
         }
       } else if (z.kind === 'barrier') {
         z.age += dt;
@@ -894,6 +1063,14 @@ export class Abilities {
         if (this.updateKey(p, dt, playing)) { this.projectiles.splice(i, 1); G.scene.remove(p.mesh); }
         continue;
       }
+      if (p.kind === 'ball') {
+        if (this.updateBall(p, dt, playing)) { this.projectiles.splice(i, 1); G.scene.remove(p.mesh); }
+        continue;
+      }
+      if (p.kind === 'vortexBall') {
+        if (this.updateVortexBall(p, dt)) { this.projectiles.splice(i, 1); G.scene.remove(p.mesh); }
+        continue;
+      }
       if (p.kind === 'boomerang') {
         if (this.updateBoomerang(p, dt, playing)) { this.projectiles.splice(i, 1); G.scene.remove(p.mesh); }
         continue;
@@ -1100,5 +1277,40 @@ function makeFireWall() {
     g.add(c);
   }
   g.userData.mats = [outer, inner];
+  return g;
+}
+
+const BALL_LIFE = 2, BALL_DROP = 0.12, BALL_JOLT = 0.25, GOLD_STUN = 0.6, PERFECT_SPIN_TIME = 6;
+const VORTEX_TIME = 2.5, VORTEX_RADIUS = 4.5, VORTEX_PULL = 4.5, VORTEX_TICK = 0.5, VORTEX_DMG = 12;
+const ballGeo = new THREE.SphereGeometry(0.09, 16, 12);
+const ballGrooveGeo = new THREE.TorusGeometry(0.09, 0.012, 6, 20);
+const ballMats = [
+  new THREE.MeshStandardMaterial({ color: 0xdfe5ee, metalness: 0.95, roughness: 0.18 }),
+  new THREE.MeshStandardMaterial({ color: 0xffd23f, emissive: 0xb07a00, emissiveIntensity: 0.8, metalness: 0.9, roughness: 0.2 }),
+];
+const grooveMat = new THREE.MeshStandardMaterial({ color: 0x3a3f48, metalness: 0.8, roughness: 0.4 });
+/** Steel ball with two grooves (they show the spin). */
+function makeSteelBall(gold) {
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(ballGeo, ballMats[gold ? 1 : 0]));
+  const a = new THREE.Mesh(ballGrooveGeo, grooveMat);
+  const b = new THREE.Mesh(ballGrooveGeo, grooveMat);
+  b.rotation.x = Math.PI / 2;
+  g.add(a, b);
+  return g;
+}
+function makeVortex() {
+  const g = new THREE.Group();
+  const ball = makeSteelBall(false);
+  ball.scale.setScalar(2.2);
+  g.add(ball);
+  const mat = new THREE.MeshBasicMaterial({ color: 0xe0b040, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false });
+  for (let i = 0; i < 3; i++) { // swirl rings shrinking toward the centre
+    const r = new THREE.Mesh(new THREE.TorusGeometry(VORTEX_RADIUS * (0.35 + i * 0.3), 0.04, 6, 48, Math.PI * 1.4), mat);
+    r.rotation.x = Math.PI / 2;
+    r.rotation.z = i * 2.1;
+    r.position.y = -0.25 + i * 0.05;
+    g.add(r);
+  }
   return g;
 }

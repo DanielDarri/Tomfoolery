@@ -120,6 +120,21 @@ export const WEAPONS = {
       q: { name: 'Overclock', icon: '⚡', desc: '7s: your whole team attacks 40% faster (swings, fire rate, reloads, beams).' },
     },
   },
+  spinner: {
+    id: 'spinner', name: 'Spinner', icon: '🔘', type: 'gun',
+    proj: { speed: 38, damage: 65, ball: true }, headMult: 1.5, // thrown steel balls (see Abilities.fireBall)
+    cooldown: 0.35, auto: false, mag: 2, reload: 1.1, spread: 0.004, moveSpread: 0.006,
+    speedMult: 1.15, maxHealth: 250, tracer: 0xc0c8d8,
+    role: 'Ringmaster', color: '#e0b040',
+    desc: 'A showman who throws two spinning steel balls. They bounce off walls and every hit jolts the target for a split second.',
+    stats: { damage: 8, speed: 7, health: 5, range: 6 },
+    extra: { key: 'LMB', icon: '🔘', name: 'Steel Balls', desc: '2 balls in hand: 65 damage (x1.5 headshot) and a 0.25s jolt. Each ball ricochets off one wall, so you can bank shots around corners.' },
+    abilities: {
+      shift: { name: 'Spin Step', icon: '💫', cd: 5, desc: 'Pirouette 7m in your move direction and catch both balls (instant reload).' },
+      e: { name: 'Vortex Ball', icon: '🌪️', cd: 10, desc: 'Lob a ball that spins in place for 2.5s where it lands: drags enemies within 4.5m toward it and deals 12 damage every 0.5s.' },
+      q: { name: 'Perfect Spin', icon: '✨', desc: '6s: unlimited golden balls that curve toward enemies, 50% faster throws, every hit stuns for 0.6s.' },
+    },
+  },
   staff: {
     id: 'staff', name: 'Staff', icon: '🌿', type: 'gun', support: true,
     beam: { range: 18, dps: 30, hps: 55 }, // hold to channel: heals teammates, drains enemies

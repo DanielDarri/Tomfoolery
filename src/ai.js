@@ -150,7 +150,7 @@ export class AIController {
         out.alt = dist > 9;
         this.headIntent = Math.random() < d.headChance * 0.3;
       }
-    } else if (w.id === 'pistol') {
+    } else if (w.id === 'pistol' || w.id === 'spinner') {
       const aimOff = this.aimPoint.distanceTo(this.tp) / dist;
       const tol = e.stormT > 0 ? 0.3 : 0.12;
       // Fan Fire: dump the magazine at close range
@@ -235,6 +235,14 @@ export class AIController {
         if (ready('e') && e.health < e.maxHealth * 0.45 && roll()) return { slot: 'e' };
         if (ready('q') && los && dist < 14 && roll()) return { slot: 'q' };
         if (ready('shift') && los && dist > 7 && dist < 20 && t.deflectT <= 0 && roll()) return { slot: 'shift' };
+        break;
+      case 'spinner':
+        if (ready('q') && los && dist < 22 && t.deflectT <= 0 && roll()) return { slot: 'q' };
+        if (ready('e') && los && dist > 4 && dist < 18 && roll()) return { slot: 'e', target: t.pos.clone() };
+        if (ready('shift') && roll()) {
+          if (!targetGun && dist < 5) return { slot: 'shift', dir: rot(-nx, -nz, 0.5 * s) };
+          if (e.lastHurtT < 0.3 || e.ammo === 0) return { slot: 'shift', dir: [-nz * s, nx * s] };
+        }
         break;
       case 'pistol':
         if (ready('q') && los && dist < 22 && t.deflectT <= 0 && roll()) return { slot: 'q' };

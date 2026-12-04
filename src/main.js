@@ -470,16 +470,14 @@ addEventListener('keydown', (e) => {
   if (e.code === ALT_KEY) rightQueued = true;
   if (e.code === 'Tab') { e.preventDefault(); if (mode === 'tdm' && state !== 'menu') showBoard(true); }
   if (state !== 'playing') return;
-  if (mode === 'tdm' && !player.alive && /^Digit[1-9]$/.test(e.code)) {
-    const id = WEAPON_IDS[+e.code.slice(5) - 1];
+  const digitId = /^Digit\d$/.test(e.code) ? WEAPON_IDS[(+e.code.slice(5) + 9) % 10] : null; // 1-9, then 0 = 10th fighter
+  if (mode === 'tdm' && !player.alive && digitId) {
+    const id = digitId;
     if (id) { settings.playerWeapon = id; feed(`NEXT LIFE: ${WEAPONS[id].icon} ${WEAPONS[id].name.toUpperCase()}`, 'good'); }
   }
   const slot = abilitySlotFor(player.weapon, e.code);
   if (e.code === 'KeyR' && !slot) { player.dumpLeft = 0; startReload(player); }
-  if (mode === 'practice' && /^Digit[1-9]$/.test(e.code)) {
-    const id = Object.keys(WEAPONS)[+e.code.slice(5) - 1];
-    if (id) switchPlayerWeapon(id);
-  }
+  if (mode === 'practice' && digitId) switchPlayerWeapon(digitId);
   if (slot && player.alive) abilities.use(player, slot, { dir: playerMoveDir(true) });
 });
 addEventListener('keyup', (e) => {
@@ -1526,7 +1524,7 @@ function playerAttack(fan = false) {
     abilities.fireKey(player, _o, _d, _m);
     viewModel.recoil();
     camKick += 0.006;
-    sfx.empty();
+    if (!w.proj.ball) sfx.empty(); // balls play their own throw sound
     if (player.ammo <= 0) startReload(player);
     return;
   }

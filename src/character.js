@@ -456,6 +456,15 @@ function buildLook(look, body) {
       add(part(bx(0.05, 0.16, 0.03), acc, 0.05, 1.66, 0.25, 0.3, 0, 0.3)); // headband tails
       add(part(bx(0.05, 0.14, 0.03), acc, -0.04, 1.65, 0.25, 0.3, 0, -0.2));
       break;
+    case 'tophat': { // tall black top hat with a gold band, plus a curled mustache
+      add(part(sph(0.245), hair, 0, 1.63, 0.04));
+      const felt = mat(0x111114, { roughness: 0.6 });
+      add(part(cyl(0.34, 0.34, 0.025, 20), felt, 0, 1.84, 0));
+      add(part(cyl(0.2, 0.19, 0.42, 20), felt, 0, 2.06, 0));
+      add(part(cyl(0.205, 0.2, 0.07, 20), acc, 0, 1.9, 0));
+      for (const s of [1, -1]) add(part(new THREE.TorusGeometry(0.045, 0.014, 6, 12, Math.PI * 1.3), hair, 0.05 * s, 1.55, -0.235, 0, 0, s > 0 ? -0.3 : Math.PI + 0.3));
+      break;
+    }
     case 'cowboy': {
       add(part(sph(0.245), hair, 0, 1.62, 0.04));
       add(part(cyl(0.4, 0.4, 0.03, 20), hair, 0, 1.82, 0));
@@ -522,6 +531,14 @@ function buildLook(look, body) {
       add(part(bx(0.5, 0.16, 0.36), acc, 0, 1.42, 0.02)); // high collar
       add(part(bx(0.6, 0.07, 0.35), mat(0xe6ebf5), 0, 0.88, 0, 0, 0, 0.12)); // sash
       break;
+    case 'tailcoat': { // swallowtail coat, white shirt front, gold buttons
+      add(part(bx(0.22, 0.12, 0.34), mat(0xf2ede0), 0, 1.3, -0.02)); // shirt front / cravat
+      for (const s of [1, -1]) add(part(bx(0.17, 0.62, 0.05), mat(look.shirt), 0.13 * s, 0.6, 0.16, -0.12, 0, 0.08 * s)); // tails
+      for (const s of [1, -1]) add(part(bx(0.06, 0.4, 0.37), acc, 0.26 * s, 1.15, 0)); // gold trim
+      for (let i = 0; i < 3; i++) for (const s of [1, -1]) add(part(sph(0.025), mat(0xd4a637, { metalness: 0.8, roughness: 0.3 }), 0.08 * s, 1.18 - i * 0.12, -0.175));
+      add(part(bx(0.58, 0.07, 0.35), mat(0x1a1a1a), 0, 0.86, 0)); // belt
+      break;
+    }
     case 'tank': // tank top straps + wrist tape
       for (const s of [1, -1]) add(part(bx(0.09, 0.05, 0.33), mat(look.shirt), 0.16 * s, 1.41, 0));
       add(part(bx(0.58, 0.08, 0.34), mat(0x1a1a1a), 0, 0.82, 0)); // belt

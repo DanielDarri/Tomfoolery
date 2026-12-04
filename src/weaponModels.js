@@ -422,6 +422,22 @@ export function makeHand(sleeve = 0x2b3a67, cuff = null) {
   return g;
 }
 
+/** Spinner: a grooved steel ball resting in the palm; throws leave from the ball. */
+function makeSpinnerBall() {
+  const g = new THREE.Group();
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(0.07, 18, 14), M.steel);
+  ball.position.set(0, 0.03, -0.06);
+  g.add(ball);
+  for (const rx of [0, Math.PI / 2]) {
+    const groove = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.009, 6, 22), M.gunLight);
+    groove.rotation.set(rx, 0, 0.4);
+    ball.add(groove);
+  }
+  g.userData.ball = ball;
+  addMuzzle(g, 0, 0.03, -0.06, 0.001);
+  return g;
+}
+
 export function makeWeapon(id, skin = null) {
   switch (id) {
     case 'sword': return makeSword(skin);
@@ -432,6 +448,7 @@ export function makeWeapon(id, skin = null) {
     case 'bat': return makeBat(skin);
     case 'laptop': return makeLaptop(skin);
     case 'staff': return makeStaff(skin);
+    case 'spinner': return makeSpinnerBall();
     default: return makeFist(false, skin);
   }
 }

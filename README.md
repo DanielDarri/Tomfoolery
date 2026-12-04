@@ -32,6 +32,7 @@ The title screen has three options, each with its own settings:
 | Hammer | 400 | +15% | 90 damage overhead slam, slow swings |
 | Bat | 300 | +25% | 70 damage melee |
 | Laptop (support) | 225 | +10% | Keycap projectiles: **12 damage to enemies, 34 healing to teammates**, 20-key mag. Healing keycaps curve toward hurt teammates near their path and have a generous hit area on teammates |
+| Spinner | 250 | +15% | Throws spinning steel balls: **65 damage** (x1.5 headshot) + 0.25s jolt, 2 in hand, 1.1s reload. Each ball ricochets off one wall |
 | Staff (healer) | 275 | -15% | Hold to channel a 18m life beam: **55 HP/s healing to a teammate** or 30 DPS to an enemy. Passive **Deep Roots**: stand still 1s for +50% healing and 8 HP/s regen |
 | Shotgun | 500 | -10% | Large (1.25x size and hitbox). LMB blast: 10 pellets x 15, full damage to 5m, down to 25% at 16m. RMB choke shot: 6 tight pellets x 10, no falloff to 20m. 6 shells |
 
@@ -48,6 +49,7 @@ Shift and E are on cooldowns. Q is the ultimate: it charges over time and from d
 | Shotgun | **Chain Hook** (7s): 22m hook, 20 dmg and yanks the enemy to you | **Patch Up** (16s): instantly heal 120 HP | **Dragon's Breath**: 6s of no reloading, 40% faster pumps, every hit sets the target on fire |
 | Bat | **Boomerang** (6s): flies 18m where you aim and comes back, 35 dmg each way | **Home Run** (12s): dash to the nearest enemy within 10m, 110 crit dmg + knockback + stun | **Rewind**: fly back along your last 4 seconds and restore the health you had then; untouchable while rewinding |
 | Laptop | **Alt+Tab** (6s): teleport 9m in your move direction | **Hotfix** (12s): heal yourself and teammates within 12m for 110, clear burn and stun | **Overclock**: 7s, the whole team attacks 40% faster (swings, fire rate, reloads, beams) |
+| Spinner | **Spin Step** (5s): roll 7m and instantly reload | **Vortex Ball** (10s): lobbed ball spins in place for 2.5s, drags enemies within 4.5m in, 12 dmg every 0.5s | **Perfect Spin**: 6s of unlimited golden balls that curve toward enemies, 50% faster throws, hits stun 0.6s |
 | Staff | **Healing Totem** (12s): totem heals teammates in 8m for 20 HP/s for 10s | **Barrier** (10s): 5m wall of vines for 5s that blocks every shot, both ways | **Sanctuary**: 7s grove (9m), teammates inside heal 40 HP/s and take 30% less damage |
 | Sniper | **Grapple** (7s): zip to the surface you aim at (30m) | **Recon Pulse** (12s): see the enemy through walls for 6s | **Railgun**: 8s of wall-piercing shots, faster bolt, enemy revealed |
 
@@ -87,6 +89,7 @@ Every fighter has their own look, so you can tell them apart at a glance:
 | Shotgun | Commando: big afro, olive fatigues, shell bandolier |
 | Bat | Varsity: backwards pink cap, teal hair, pink-and-white letter jacket |
 | Laptop | Night Shift: messy hair, big green headphones, gray hoodie |
+| Spinner | Ringmaster: tall top hat, waxed mustache, red tailcoat with gold buttons |
 | Staff | Grove Keeper: leaf crown, long white hair, mossy robe with rope belt |
 
 ## Christmas skins

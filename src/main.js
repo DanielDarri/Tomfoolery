@@ -6,7 +6,7 @@ import { createCharacter } from './character.js';
 import { ViewModel } from './viewmodel.js';
 import { AIController } from './ai.js';
 import { Effects } from './effects.js';
-import { Abilities, resetAbilities, ultActive, SLOTS } from './abilities.js';
+import { Abilities, resetAbilities, ultActive, SLOTS, atkSpeed, isRooted, ROOT_HEAL_BONUS } from './abilities.js';
 import { sfx, initAudio } from './audio.js';
 import { NavGrid } from './nav.js';
 import { skinsFor, getSkin } from './skins.js';
@@ -123,6 +123,12 @@ function setupBot(b) {
       return canSee(eye, t, HEAD_Y * sizeOf(t)) || canSee(eye, t, 1.0);
     },
     nav: () => navDir(b),
+    /** How many teammates (including me) within r are below frac health. */
+    alliesHurt(r, frac) {
+      let n = 0;
+      for (const a of alliesOf(b)) if (a.alive && a.health < a.maxHealth * frac && a.pos.distanceTo(b.pos) < r) n++;
+      return n;
+    },
   };
 }
 
@@ -609,6 +615,7 @@ function setMode(m) {
 }
 
 function hideLasers() {
+  hideBeams();
   enemy.laser.visible = false;
   for (const b of tdmBots) b.laser.visible = false;
 }
@@ -640,14 +647,14 @@ function startTdm() {
     b.botWeapon = picks[b.team][k % picks[b.team].length];
     b.name = names[i % names.length];
     b.inMatch = true;
-    b.kills = b.deaths = 0;
+    b.kills = b.deaths = b.healed = 0;
     b.ult = 0;
   });
   setMode('tdm');
   clearDmgNumbers();
   tdm.score = [0, 0];
   tdm.limit = +settings.killLimit || 20;
-  player.kills = player.deaths = 0;
+  player.kills = player.deaths = player.healed = 0;
   player.ult = 0;
   pending = [];
   effects.clear();
@@ -754,10 +761,10 @@ function showBoard(on) {
   if (!on || mode !== 'tdm') { el.classList.add('hidden'); return; }
   const rows = (team) => fighters().filter((f) => f.team === team)
     .sort((a, b) => (b.kills || 0) - (a.kills || 0))
-    .map((f) => `<tr class="${f === player ? 'me' : ''}${f.alive ? '' : ' dead'}"><td>${f.weapon.icon}</td><td>${f.name}</td><td>${f.kills || 0}</td><td>${f.deaths || 0}</td></tr>`).join('');
+    .map((f) => `<tr class="${f === player ? 'me' : ''}${f.alive ? '' : ' dead'}"><td>${f.weapon.icon}</td><td>${f.name}</td><td>${f.kills || 0}</td><td>${f.deaths || 0}</td><td>${Math.round(f.healed || 0) || ''}</td></tr>`).join('');
   el.innerHTML = [0, 1].map((t) => `<div class="board-team" style="--tc:${TEAM[t].css}">
     <div class="board-head"><b>${TEAM[t].name}</b><span>${tdm.score[t]}</span></div>
-    <table><tr><th></th><th>Fighter</th><th>K</th><th>D</th></tr>${rows(t)}</table></div>`).join('');
+    <table><tr><th></th><th>Fighter</th><th>K</th><th>D</th><th>Heal</th></tr>${rows(t)}</table></div>`).join('');
   el.classList.remove('hidden');
 }
 
@@ -1083,10 +1090,11 @@ function steer(ent, dx, dz) {
 const _o = new THREE.Vector3(), _d = new THREE.Vector3(), _m = new THREE.Vector3();
 const _end = new THREE.Vector3(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3();
 
+const blockers = []; // temporary walls (Staff Barrier) that stop shots
 function worldHit(origin, dir, far) {
   raycaster.set(origin, dir);
   raycaster.far = far;
-  const h = raycaster.intersectObjects(arena.meshes, false);
+  const h = raycaster.intersectObjects(blockers.length ? [...arena.meshes, ...blockers] : arena.meshes, false);
   return h.length ? h[0] : null;
 }
 
@@ -1122,6 +1130,10 @@ const abilities = new Abilities({
   scene, effects, player,
   opponents: opponentsOf,
   entities: allEntities,
+  heal: (t, amt, h, quiet) => heal(t, amt, h, quiet),
+  allies: (ent) => alliesOf(ent),
+  addBlocker(m) { blockers.push(m); },
+  removeBlocker(m) { const i = blockers.indexOf(m); if (i >= 0) blockers.splice(i, 1); },
   ultMult: () => (mode === 'practice' ? PRACTICE_ULT[settings.practiceUlt] || 8 : 1),
   applyDamage: (t, dmg, a, head, crit) => applyDamage(t, dmg, a, head, crit),
   worldHit, clearLine,
@@ -1151,11 +1163,113 @@ function addUlt(ent, amount) {
   if (!ultActive(ent)) ent.ult = Math.min(100, ent.ult + amount);
 }
 
+function alliesOf(ent) {
+  if (mode === 'practice') return ent === player ? [player] : [ent];
+  if (mode !== 'tdm') return [ent];
+  return fighters().filter((f) => f.team === ent.team);
+}
+
+/** Heal a fighter. Returns HP actually restored. Healing others charges your ultimate. */
+function heal(target, amount, healer, quiet = false) {
+  if (!target.alive || state !== 'playing' || target.dummy) return 0;
+  const got = Math.min(amount, target.maxHealth - target.health);
+  if (got <= 0) return 0;
+  target.health += got;
+  if (healer && healer !== target) addUlt(healer, got * ULT_RATE.healed);
+  if (healer) healer.healed = (healer.healed || 0) + got;
+  if (!quiet && healer === player && target !== player) spawnHealNumber(target, got);
+  if (target === player && healer && healer !== player) healGlow = Math.min(1, healGlow + got / 60);
+  return got;
+}
+let healGlow = 0;
+
+// ---------------------------------------------------------------- Staff life beam
+const beams = new Map(); // ent -> mesh
+const BEAM_TICK = 0.2;
+function beamMesh(ent) {
+  let m = beams.get(ent);
+  if (!m) {
+    m = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 8, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0x7dffb0, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false }));
+    m.geometry.rotateX(Math.PI / 2);
+    m.renderOrder = 996;
+    scene.add(m);
+    beams.set(ent, m);
+  }
+  return m;
+}
+function hideBeams() { for (const m of beams.values()) m.visible = false; }
+
+const _bo = new THREE.Vector3(), _bd = new THREE.Vector3(), _bc = new THREE.Vector3(), _bm = new THREE.Vector3();
+/**
+ * Hold to channel: locks onto the fighter nearest the aim line within range (teammates or enemies),
+ * heals teammates / drains enemies every tick.
+ */
+function updateBeam(ent, firing, dt) {
+  const w = ent.weapon.beam;
+  const mesh = w ? beamMesh(ent) : beams.get(ent);
+  if (!w || !firing || !ent.alive || ent.stunT > 0 || state !== 'playing') {
+    ent.beamTarget = null;
+    if (mesh) mesh.visible = false;
+    return;
+  }
+  // aim
+  if (ent === player) {
+    camera.updateMatrixWorld();
+    camera.getWorldPosition(_bo);
+    camera.getWorldDirection(_bd);
+  } else {
+    _bo.set(ent.pos.x, ent.pos.y + EYE * sizeOf(ent), ent.pos.z);
+    _bd.set(-Math.sin(ent.yaw) * Math.cos(ent.pitch), Math.sin(ent.pitch), -Math.cos(ent.yaw) * Math.cos(ent.pitch));
+  }
+  const cands = mode === 'practice' ? dummies : fighters();
+  const pick = (t, cone) => {
+    if (!t || t === ent || !t.alive) return Infinity;
+    _bc.set(t.pos.x, t.pos.y + 1.1 * sizeOf(t), t.pos.z).sub(_bo);
+    const dist = _bc.length();
+    if (dist > w.range) return Infinity;
+    const ang = Math.acos(Math.min(1, _bc.dot(_bd) / dist));
+    if (ang > cone + Math.atan2(0.5, dist)) return Infinity;
+    if (!canSee(_bo, t, 1.1 * sizeOf(t))) return Infinity;
+    return ang;
+  };
+  // keep the current target while it's roughly in view; otherwise pick the closest to the aim line
+  let t = ent.beamTarget;
+  if (pick(t, 0.35) === Infinity) {
+    t = null;
+    let best = Infinity;
+    const want = ent === player ? null : ent.target;
+    if (want && pick(want, 0.5) < Infinity) t = want;
+    else for (const c of cands) { const a = pick(c, 0.12); if (a < best) { best = a; t = c; } }
+  }
+  if (t !== ent.beamTarget) ent.beamTick = 0;
+  ent.beamTarget = t;
+  if (!t) { mesh.visible = false; return; }
+  const ally = t.team === ent.team && !t.dummy;
+  ent.beamTick -= dt * atkSpeed(ent);
+  if (ent.beamTick <= 0) {
+    ent.beamTick += BEAM_TICK;
+    if (ally) heal(t, w.hps * BEAM_TICK * (isRooted(ent) ? ROOT_HEAL_BONUS : 1), ent);
+    else applyDamage(t, w.dps * BEAM_TICK, ent, false);
+  }
+  // draw from the staff orb to the target's chest
+  if (ent === player) viewModel.getMuzzleWorld(_bm, camera); else ent.model.getMuzzle(_bm);
+  _bc.set(t.pos.x, t.pos.y + 1.1 * sizeOf(t), t.pos.z);
+  const len = _bm.distanceTo(_bc);
+  mesh.visible = true;
+  mesh.position.copy(_bm).lerp(_bc, 0.5);
+  mesh.lookAt(_bc);
+  const wob = 0.03 + Math.sin(performance.now() / 60) * 0.008;
+  mesh.scale.set(wob, wob, len);
+  mesh.material.color.set(ally ? 0x7dffb0 : 0xc07bff);
+}
+
 function applyDamage(target, dmg, attacker, head, crit = false) {
   if (!target.alive || state !== 'playing') return;
   if (target.force && target.force.type === 'rewind') return; // untouchable while rewinding
   if (target.spawnT > 0) return; // spawn protection (Team Deathmatch)
-  if (target.juggT > 0) dmg *= 0.5;
+  if (target.juggT > 0) dmg *= 0.6;
+  if (abilities.inSanctuary(target)) dmg *= 0.7;
   let rem = dmg;
   if (target.shield > 0) {
     const absorbed = Math.min(target.shield, rem);
@@ -1301,7 +1415,7 @@ function fireShotgun(shooter, origin, dir, muzzle, mode) {
 function startReload(ent) {
   const w = ent.weapon;
   if (!w.mag || ent.reloadT > 0 || ent.ammo >= w.mag || ent.stormT > 0 || ent.breathT > 0) return;
-  ent.reloadT = w.reload;
+  ent.reloadT = w.reload / atkSpeed(ent);
   if (ent === player) sfx.reload();
 }
 
@@ -1340,10 +1454,11 @@ function resolveMelee(a, t) {
 
 function gunCooldown(ent) {
   const w = ent.weapon;
-  if (ent.railT > 0) return 0.6;
-  if (ent.breathT > 0) return w.cooldown * 0.6;
-  if (ent.stormT > 0) return w.cooldown / 1.5;
-  return w.cooldown;
+  const k = 1 / atkSpeed(ent);
+  if (ent.railT > 0) return 0.6 * k;
+  if (ent.breathT > 0) return w.cooldown * 0.6 * k;
+  if (ent.stormT > 0) return (w.cooldown / 1.5) * k;
+  return w.cooldown * k;
 }
 
 /** fan: true = Pistol Fan Fire shot; 'blast' / 'choke' = Shotgun fire mode. */
@@ -1351,7 +1466,7 @@ function playerAttack(fan = false) {
   const w = player.weapon;
   if (player.cooldown > 0 || player.reloadT > 0 || player.stunT > 0 || player.deflectT > 0) return;
   if (w.type === 'melee') {
-    player.cooldown = player.furyT > 0 ? 0.4 : w.cooldown;
+    player.cooldown = (player.furyT > 0 ? 0.4 : w.cooldown) / atkSpeed(player);
     viewModel.attack();
     w.id === 'fists' ? sfx.punch() : sfx.swing();
     pending.push({ attacker: player, target: null, t: w.windup });
@@ -1364,7 +1479,21 @@ function playerAttack(fan = false) {
     return;
   }
   if (player.stormT <= 0 && player.breathT <= 0) player.ammo--;
-  player.cooldown = fan === true ? w.fan.cooldown : gunCooldown(player);
+  player.cooldown = fan === true ? w.fan.cooldown / atkSpeed(player) : gunCooldown(player);
+  if (w.proj) {
+    // Laptop: keycap projectile along the aim ray
+    camera.updateMatrixWorld();
+    camera.getWorldPosition(_o);
+    camera.getWorldDirection(_d);
+    jitter(_d, w.spread + (player.moving ? w.moveSpread : 0));
+    viewModel.getMuzzleWorld(_m, camera);
+    abilities.fireKey(player, _o, _d, _m);
+    viewModel.recoil();
+    camKick += 0.006;
+    sfx.empty();
+    if (player.ammo <= 0) startReload(player);
+    return;
+  }
   if (w.blast) {
     camera.updateMatrixWorld();
     camera.getWorldPosition(_o);
@@ -1417,6 +1546,17 @@ function playerAttack(fan = false) {
 function botShoot(b, fan = false, mode = 'blast') {
   const w = b.weapon, d = b.ai.d;
   if (b.stormT <= 0 && b.breathT <= 0) b.ammo--;
+  if (w.proj) {
+    b.cooldown = gunCooldown(b) * d.fireRateMult;
+    _o.set(b.pos.x, b.pos.y + EYE * sizeOf(b), b.pos.z);
+    _d.subVectors(b.ai.aimPoint, _o).normalize();
+    jitter(_d, d.aimErr + w.spread);
+    b.model.getMuzzle(_m);
+    abilities.fireKey(b, _o, _d, _m);
+    b.model.recoil();
+    if (b.ammo <= 0) startReload(b);
+    return;
+  }
   if (w.blast) {
     b.cooldown = gunCooldown(b);
     _o.set(b.pos.x, b.pos.y + EYE * sizeOf(b), b.pos.z);
@@ -1561,7 +1701,9 @@ function updatePlayer(dt, canAct) {
     if (w.fan && rightQueued && player.dumpLeft <= 0 && player.reloadT <= 0 && player.ammo > 0) {
       player.dumpLeft = player.stormT > 0 ? w.mag : player.ammo;
     }
-    if (player.dumpLeft > 0) {
+    if (w.beam) {
+      // handled by updateBeam below
+    } else if (player.dumpLeft > 0) {
       playerAttack(true);
     } else if (w.blast) {
       if (fireHeld()) playerAttack('blast');
@@ -1573,6 +1715,7 @@ function updatePlayer(dt, canAct) {
       playerAttack();
     }
   }
+  updateBeam(player, act && isLocked() && !!w.beam && fireHeld() && player.deflectT <= 0, dt);
   triggerQueued = false;
   rightQueued = false;
   triggerT = Math.max(0, triggerT - dt);
@@ -1599,6 +1742,19 @@ function pickTarget(b, dt) {
   b.retargetT = 0.4 + Math.random() * 0.3;
   _beye.set(b.pos.x, b.pos.y + EYE * sizeOf(b), b.pos.z);
   let best = null, bestScore = Infinity;
+  // supports: the most hurt teammate in reach comes first
+  if (b.weapon.support) {
+    for (const a of alliesOf(b)) {
+      if (a === b || !a.alive) continue;
+      const frac = a.health / a.maxHealth;
+      if (frac > 0.85) continue;
+      const d = a.pos.distanceTo(b.pos);
+      if (d > 30) continue;
+      const score = frac * 40 + d * 0.5 - (a === cur ? 5 : 0);
+      if (score < bestScore) { bestScore = score; best = a; }
+    }
+    if (best) { if (best !== cur) b.path = null; b.target = best; return; }
+  }
   for (const t of opponentsOf(b)) {
     if (!t.alive) continue;
     const d = t.pos.distanceTo(b.pos);
@@ -1643,11 +1799,11 @@ function updateBot(b, dt) {
     b.reloadT -= dt;
     if (b.reloadT <= 0) { b.reloadT = 0; b.ammo = w.mag; }
   }
-  if (!b.alive) { moveEntity(b, 0, 0, 0, false, dt); b.laser.visible = false; return; }
+  if (!b.alive) { moveEntity(b, 0, 0, 0, false, dt); b.laser.visible = false; updateBeam(b, false, dt); return; }
 
   if (mode === 'tdm') pickTarget(b, dt);
   else b.target = player;
-  if (!b.target) { moveEntity(b, 0, 0, 0, false, dt); b.laser.visible = false; return; }
+  if (!b.target) { moveEntity(b, 0, 0, 0, false, dt); b.laser.visible = false; updateBeam(b, false, dt); return; }
   b.ctx.target = b.target;
   b.ctx.nav = mode === 'tdm' ? b.ctx.navFn || (b.ctx.navFn = () => navDir(b)) : null;
   const out = b.ai.update(dt, b.ctx);
@@ -1672,17 +1828,18 @@ function updateBot(b, dt) {
     if (b.grounded) { b.vel.y = JUMP_VEL; b.grounded = false; }
   }
 
+  if (w.beam) updateBeam(b, out.attack && b.stunT <= 0, dt);
   if (out.reload) startReload(b);
   if (out.fan && w.fan && b.dumpLeft <= 0 && b.ammo > 0 && b.reloadT <= 0) b.dumpLeft = b.ammo;
   if (b.stunT > 0) b.dumpLeft = 0;
   if (b.dumpLeft > 0) {
     if (b.cooldown <= 0 && b.reloadT <= 0 && (b.ammo > 0 || b.stormT > 0)) botShoot(b, true);
-  } else if (out.attack && b.stunT <= 0 && b.deflectT <= 0) {
+  } else if (out.attack && b.stunT <= 0 && b.deflectT <= 0 && !w.beam) {
     if (w.type === 'melee') {
       if (b.cooldown <= 0) {
         const base = d.meleeWindup + (w.heavy ? 0.1 : 0);
         const windup = b.furyT > 0 ? base * 0.6 : base;
-        b.cooldown = (b.furyT > 0 ? 0.4 : w.cooldown) + windup;
+        b.cooldown = (b.furyT > 0 ? 0.4 : w.cooldown) / atkSpeed(b) + windup;
         b.model.windup(windup);
         pending.push({ attacker: b, target: b.target, t: windup });
       }
@@ -1761,6 +1918,10 @@ function statusList(ent) {
   if (ent.breathT > 0.05) s.push(["DRAGON'S BREATH " + fmt(ent.breathT), 'ult']);
   if (ent.reconT > 0.05) s.push(['RECON ' + fmt(ent.reconT), 'cyan']);
   if (ent.force && ent.force.type === 'rewind') s.push(['⏪ REWINDING', 'cyan']);
+  if (ent.overclockT > 0.05) s.push(['⚡ OVERCLOCK ' + fmt(ent.overclockT), 'heal']);
+  if (isRooted(ent)) s.push(['🌱 ROOTED', 'heal']);
+  if (abilities.inSanctuary(ent)) s.push(['🌳 SANCTUARY', 'heal']);
+  if (ent.spawnT > 0.05) s.push(['SPAWN SHIELD', 'gold']);
   return s;
 }
 const pill = ([t, c]) => `<span class="pill ${c}">${t}</span>`;
@@ -1809,6 +1970,7 @@ function updateHUD(dt) {
   }
   updateDmgNumbers(dt);
   if (w.type === 'melee') ui.ammo.innerHTML = '<span class="inf">MELEE</span>';
+  else if (w.beam) ui.ammo.innerHTML = `<span class="inf">${player.beamTarget ? (player.beamTarget.team === player.team && !player.beamTarget.dummy ? 'HEALING' : 'DRAINING') : 'BEAM'}</span>`;
   else if (player.stormT > 0 || player.breathT > 0) ui.ammo.innerHTML = '<span class="inf">∞</span>';
   else if (player.reloadT > 0) ui.ammo.innerHTML = '<span class="reloading">RELOADING</span>';
   else ui.ammo.innerHTML = `<b>${player.ammo}</b><span>/ ${w.mag}</span>`;
@@ -1843,7 +2005,8 @@ function updateHUD(dt) {
   ui.enemyStatus.innerHTML = eStatus.map(pill).join('');
 
   const rewinding = player.force && player.force.type === 'rewind';
-  ui.tint.className = player.deflectT > 0 || rewinding ? 'cyan' : ultActive(player) ? 'ult' : player.shield > 0 ? 'gold' : player.stunT > 0 ? 'stun' : '';
+  healGlow = Math.max(0, healGlow - dt * 1.5);
+  ui.tint.className = healGlow > 0.15 ? 'heal' : player.deflectT > 0 || rewinding ? 'cyan' : ultActive(player) ? 'ult' : player.shield > 0 ? 'gold' : player.stunT > 0 ? 'stun' : '';
 
   ui.scope.classList.toggle('show', player.scopeAmt > 0.6);
   ui.crosshair.style.opacity = player.scopeAmt > 0.3 || !player.alive ? 0 : 1;
@@ -1942,6 +2105,14 @@ function spawnDmgNumber(target, amount, head, crit) {
   ui.dmgLayer.append(el);
   dmgNums.push({ el, t: 0, pos: new THREE.Vector3(target.pos.x + (Math.random() - 0.5) * 0.7, target.pos.y + 2.05, target.pos.z + (Math.random() - 0.5) * 0.7) });
 }
+function spawnHealNumber(target, amount) {
+  if (amount < 0.5) return;
+  const el = document.createElement('div');
+  el.className = 'dmg heal';
+  el.textContent = '+' + Math.round(amount);
+  ui.dmgLayer.append(el);
+  dmgNums.push({ el, t: 0, pos: new THREE.Vector3(target.pos.x + (Math.random() - 0.5) * 0.7, target.pos.y + 2.05, target.pos.z + (Math.random() - 0.5) * 0.7) });
+}
 function updateDmgNumbers(dt) {
   for (let i = dmgNums.length - 1; i >= 0; i--) {
     const n = dmgNums[i];
@@ -2037,7 +2208,7 @@ requestAnimationFrame(frame);
 
 if (import.meta.env.DEV) {
   window.__game = {
-    player, enemy, dummies, abilities, keys, WEAPONS, tdmBots, tdm, startTdm, camera,
+    player, enemy, dummies, abilities, keys, WEAPONS, tdmBots, tdm, startTdm, camera, spawnFighter, fighters,
     get state() { return state; }, get mode() { return mode; },
     startPractice, startMatch, switchPlayerWeapon,
     lock() { devLock = true; },

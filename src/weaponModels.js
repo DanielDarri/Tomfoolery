@@ -71,6 +71,14 @@ const SKIN_MATS = {
     gunLight: MSM({ color: 0xd4a637, metalness: 0.85, roughness: 0.25 }),
     wood: MSM({ map: stripeTex('#c4161c', '#f2c94c', 2, 2, 8), roughness: 0.5 }),
   }),
+  festive: () => ({
+    gun: MSM({ color: XRED, metalness: 0.4, roughness: 0.35 }),
+    gunLight: MSM({ color: 0xf4f4f4, roughness: 0.5 }),
+  }),
+  ice: () => ({
+    wood: MSM({ color: 0xcfe8ff, roughness: 0.15, metalness: 0.2, emissive: 0x1a3a60, emissiveIntensity: 0.5 }),
+    leather: MSM({ color: 0xffffff, roughness: 1 }),
+  }),
   yule: () => ({
     batWood: MSM({ map: stripeTex('#5a3418', '#7a4a26', 3, 4, 10), roughness: 0.95 }),
     leather: MSM({ color: XRED, roughness: 0.6 }),
@@ -276,6 +284,100 @@ export function makeBat(skin) {
   return g;
 }
 
+/** Screen texture: green code on black (or a snowy festive screen). */
+const screenTex = {};
+function codeScreen(festive) {
+  const key = festive ? 'f' : 'c';
+  if (screenTex[key]) return screenTex[key];
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 80;
+  const g = c.getContext('2d');
+  g.fillStyle = festive ? '#0d3b1e' : '#0b0f14';
+  g.fillRect(0, 0, 128, 80);
+  const cols = festive ? ['#ffffff', '#ff5a5a', '#ffd23f'] : ['#76ff03', '#40c4ff', '#ff80ab', '#b0bec5'];
+  for (let y = 6; y < 78; y += 7) {
+    let x = 4 + (Math.floor(y / 7) % 3) * 6;
+    while (x < 120) {
+      const w = 6 + Math.floor(Math.random() * 22);
+      g.fillStyle = cols[Math.floor(Math.random() * cols.length)];
+      g.fillRect(x, y, Math.min(w, 124 - x), 3);
+      x += w + 4;
+      if (Math.random() < 0.25) break;
+    }
+  }
+  if (festive) {
+    g.fillStyle = '#ffffff';
+    for (let i = 0; i < 25; i++) g.fillRect(Math.random() * 128, Math.random() * 80, 2, 2);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return (screenTex[key] = t);
+}
+
+/** Open laptop held flat; the screen faces the holder, keycaps fly out over the top. */
+export function makeLaptop(skin) {
+  const S = mats(skin);
+  const festive = skin === 'festive';
+  const g = new THREE.Group();
+  g.add(box(0.34, 0.022, 0.24, S.gun, 0, 0, -0.12));                      // base
+  const keys = box(0.3, 0.008, 0.12, S.gunLight, 0, 0.014, -0.08);          // keyboard
+  g.add(keys);
+  for (let i = 0; i < 5; i++) g.add(box(0.27, 0.004, 0.004, S.gun, 0, 0.0185, -0.13 + i * 0.022)); // key rows
+  g.add(box(0.1, 0.006, 0.05, S.gunLight, 0, 0.012, -0.02));                // trackpad
+  const lid = new THREE.Group();
+  lid.position.set(0, 0.01, -0.24);
+  lid.rotation.x = -0.35; // tilted back, facing the holder
+  lid.add(box(0.34, 0.22, 0.014, S.gun, 0, 0.11, 0));
+  const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.31, 0.19), new THREE.MeshBasicMaterial({ map: codeScreen(festive) }));
+  scr.position.set(0, 0.11, 0.008);
+  lid.add(scr);
+  if (festive) {
+    const hat = mesh(new THREE.ConeGeometry(0.05, 0.12, 10), MSM({ color: XRED }), 0.15, 0.24, 0);
+    hat.rotation.z = -0.4;
+    lid.add(hat, ball(0.02, snow, 0.19, 0.29, 0));
+  } else {
+    lid.add(box(0.05, 0.05, 0.003, MSM({ color: 0x76ff03 }), -0.1, 0.17, -0.009)); // sticker on the back
+  }
+  g.add(lid);
+  addMuzzle(g, 0, 0.2, -0.3, 0.04);
+  return g;
+}
+
+/** Druid staff: gnarled wood with a glowing orb (or an ice crystal) on top. */
+export function makeStaff(skin) {
+  const S = mats(skin);
+  const ice = skin === 'ice';
+  const g = new THREE.Group();
+  g.add(cylZ(0.022, 0.028, 1.2, S.wood, 0, 0, -0.3, 8));                  // shaft
+  g.add(cylZ(0.03, 0.03, 0.14, S.leather, 0, 0, 0));                      // grip wrap
+  for (const [x, y, rz] of [[0.04, 0.02, 0.6], [-0.04, 0.01, -0.6], [0, -0.04, 0]]) { // prongs around the orb
+    const prong = cylZ(0.012, 0.018, 0.2, S.wood, x, y, -0.95, 6);
+    prong.rotation.z = rz;
+    g.add(prong);
+  }
+  const glow = new THREE.MeshBasicMaterial({ color: ice ? 0xbff4ff : 0x7dffb0 });
+  const orb = ice ? mesh(new THREE.OctahedronGeometry(0.07, 0), glow, 0, 0, -1.06) : mesh(new THREE.SphereGeometry(0.06, 14, 10), glow, 0, 0, -1.04);
+  if (ice) orb.scale.set(0.8, 0.8, 1.6);
+  g.add(orb);
+  if (ice) {
+    for (const a of [0, 1, 2]) {
+      const shard = mesh(new THREE.ConeGeometry(0.015, 0.12, 5), glow, Math.cos(a * 2.1) * 0.05, Math.sin(a * 2.1) * 0.05, -1.02);
+      shard.rotation.x = -Math.PI / 2;
+      g.add(shard);
+    }
+  } else {
+    const leafM = MSM({ color: 0x2f8a3c, roughness: 0.7 });
+    for (const [x, y, ry] of [[0.035, 0.01, 0.6], [-0.035, -0.01, -0.6]]) {
+      const leaf = box(0.06, 0.006, 0.03, leafM, x, y, -0.8);
+      leaf.rotation.y = ry;
+      g.add(leaf);
+    }
+  }
+  g.userData.orb = orb;
+  addMuzzle(g, 0, 0, -1.05, 0.001);
+  return g;
+}
+
 export function makeFist(viewmodel = false, skin = null, sleeve = 0x2b3a67, cuff = null) {
   const S = mats(skin);
   const g = new THREE.Group();
@@ -328,6 +430,8 @@ export function makeWeapon(id, skin = null) {
     case 'hammer': return makeHammer(skin);
     case 'shotgun': return makeShotgun(skin);
     case 'bat': return makeBat(skin);
+    case 'laptop': return makeLaptop(skin);
+    case 'staff': return makeStaff(skin);
     default: return makeFist(false, skin);
   }
 }

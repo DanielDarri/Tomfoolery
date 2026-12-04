@@ -29,10 +29,25 @@ export function resetAbilities(ent, keepUlt = true) {
   ent.dashHit = false;
   ent.hist = [];   // Bat: recent positions + health for Rewind
   ent.histT = 0;
+  ent.overclockT = 0; // Laptop ult: faster attacks
+  ent.stillT = 0;     // Staff passive: time spent standing still
+  ent.beamTarget = null;
+  ent.beamTick = 0;
+}
+
+/** Attack-speed multiplier (Overclock). Divide cooldowns / reload times by it. */
+export function atkSpeed(ent) {
+  return ent.overclockT > 0 ? 1.4 : 1;
+}
+
+/** Staff passive: rooted after standing still for 1s. */
+export function isRooted(ent) {
+  return ent.weapon.id === 'staff' && ent.stillT >= 1;
 }
 
 export function ultActive(ent) {
-  return ent.furyT > 0 || ent.stormT > 0 || ent.railT > 0 || ent.juggT > 0 || ent.breathT > 0 || (ent.force && (ent.force.type === 'leap' || ent.force.type === 'rewind'));
+  return ent.furyT > 0 || ent.stormT > 0 || ent.railT > 0 || ent.juggT > 0 || ent.breathT > 0 || (ent.force && (ent.force.type === 'leap' || ent.force.type === 'rewind')) ||
+    (ent.weapon.id === 'laptop' && ent.overclockT > 0);
 }
 
 const fwd = (ent) => [-Math.sin(ent.yaw), -Math.cos(ent.yaw)];
@@ -60,6 +75,7 @@ const ropeGeo = new THREE.BoxGeometry(1, 1, 1);
  * Ability logic shared by the player and the AI.
  * G is the game context: { scene, effects, player, enemy, opponents(ent) -> [], entities() -> [], ultMult(), applyDamage, worldHit,
  *   clearLine(a,b), aimRay(ent, o, d), ropeOrigin(ent, out), flash(amount), shake(amount),
+ *   heal(target, amount, healer, quiet), allies(ent) -> [], addBlocker(mesh), removeBlocker(mesh),
  *   feed(text, cls), feedFor(actor, target, text, cls) (only shown when the player is involved in Team Deathmatch), vmAttack() }
  */
 export class Abilities {
@@ -67,11 +83,14 @@ export class Abilities {
     this.G = G;
     this.projectiles = [];
     this.ropes = new Map();
+    this.zones = []; // totems, barriers and sanctuaries: { kind, owner, pos, t, mesh, ... }
   }
 
   clear() {
     for (const p of this.projectiles) this.G.scene.remove(p.mesh);
     this.projectiles.length = 0;
+    for (const z of this.zones) this.removeZone(z);
+    this.zones.length = 0;
     for (const r of this.ropes.values()) r.visible = false;
   }
 
@@ -171,7 +190,7 @@ export class Abilities {
       if (!opp.alive) continue;
       const d = Math.hypot(opp.pos.x - ent.pos.x, opp.pos.z - ent.pos.z);
       if (d < SLAM_RADIUS && Math.abs(opp.pos.y - ent.pos.y) < 2.5) {
-        opp.stunT = Math.max(opp.stunT, 1.5);
+        opp.stunT = Math.max(opp.stunT, 1.2);
         if (!(opp.juggT > 0)) opp.vel.y = 6;
         opp.grounded = false;
         G.feedFor(ent, opp, opp === G.player ? 'STUNNED!' : 'SLAM HIT!', opp === G.player ? 'bad' : 'good');
@@ -338,7 +357,178 @@ export class Abilities {
     sfx.ult(this.vol(ent));
   }
 
-  // ------------------------------------------------------------ Bat
+  // ------------------------------------------------------------ Laptop (support)
+  /** Alt+Tab: short teleport in the move direction, stopping before walls. */
+  laptop_shift(ent, opt) {
+    const G = this.G;
+    const [dx, dz] = opt.dir || fwd(ent);
+    const from = new THREE.Vector3(ent.pos.x, ent.pos.y + 1.0, ent.pos.z);
+    const dir = new THREE.Vector3(dx, 0, dz).normalize();
+    const hit = G.worldHit(from, dir, BLINK_DIST);
+    const dist = hit ? Math.max(0, hit.distance - 0.7) : BLINK_DIST;
+    if (dist < 1) return false;
+    G.effects.burst(from, 0x76ff03, 18, 3);
+    ent.pos.x += dir.x * dist;
+    ent.pos.z += dir.z * dist;
+    ent.vel.x *= 0.3; ent.vel.z *= 0.3;
+    G.effects.burst(new THREE.Vector3(ent.pos.x, ent.pos.y + 1.0, ent.pos.z), 0x76ff03, 18, 3);
+    G.effects.ring(ent.pos, 0x76ff03, 1.4, 0.3);
+    sfx.dash(this.vol(ent));
+  }
+  /** Hotfix: big heal for everyone on the team nearby, plus cleanse. */
+  laptop_e(ent) {
+    const G = this.G;
+    G.effects.ring(ent.pos, 0x76ff03, HOTFIX_RADIUS, 0.6);
+    G.effects.burst(new THREE.Vector3(ent.pos.x, ent.pos.y + 1.2, ent.pos.z), 0x76ff03, 30, 5);
+    sfx.shield(this.vol(ent));
+    for (const a of G.allies(ent)) {
+      if (!a.alive || a.pos.distanceTo(ent.pos) > HOTFIX_RADIUS) continue;
+      a.burnT = 0;
+      a.stunT = 0;
+      G.heal(a, HOTFIX_HEAL, ent);
+      if (a !== ent) G.effects.burst(new THREE.Vector3(a.pos.x, a.pos.y + 1.2, a.pos.z), 0x76ff03, 12, 2.5);
+    }
+  }
+  /** Overclock: the whole team attacks 40% faster. */
+  laptop_q(ent) {
+    const G = this.G;
+    for (const a of G.allies(ent)) if (a.alive) a.overclockT = OVERCLOCK_TIME;
+    sfx.ult(this.vol(ent));
+    if (G.allies(ent).includes(G.player) && ent !== G.player) G.feed('⚡ OVERCLOCKED BY ' + (ent.name || 'ALLY').toUpperCase(), 'good');
+  }
+  /** Primary fire: a keycap that flies along the aim ray. */
+  fireKey(ent, origin, dir, muzzle) {
+    const mesh = makeKeycap();
+    mesh.position.copy(muzzle);
+    this.G.scene.add(mesh);
+    this.projectiles.push({ kind: 'key', owner: ent, pos: origin.clone(), dir: dir.clone(), drawPos: muzzle.clone(), t: KEY_LIFE, mesh, age: 0 });
+  }
+  updateKey(p, dt, playing) {
+    const G = this.G;
+    const w = p.owner.weapon.proj || { speed: 50, damage: 12, heal: 24 };
+    const len = w.speed * dt;
+    p.age += dt;
+    // check people first, then walls
+    let hitEnt = null, hitD = len;
+    for (const e of G.entities()) {
+      if (e === p.owner || !e.alive) continue;
+      const h = rayVsEntity(p.pos, p.dir, e);
+      if (h && h.dist <= hitD) { hitD = h.dist; hitEnt = e; }
+    }
+    const wall = G.worldHit(p.pos, p.dir, len);
+    if (wall && (!hitEnt || wall.distance < hitD)) {
+      G.effects.burst(wall.point, 0x76ff03, 4, 1.5);
+      return true;
+    }
+    if (hitEnt) {
+      const at = p.pos.clone().addScaledVector(p.dir, hitD);
+      if (playing) {
+        if (hitEnt.team === p.owner.team && !hitEnt.dummy) {
+          G.heal(hitEnt, w.heal, p.owner);
+          G.effects.burst(at, 0x76ff03, 8, 2);
+        } else {
+          G.effects.burst(at, 0xff2a3a, 6, 2);
+          G.applyDamage(hitEnt, w.damage, p.owner, false);
+        }
+      }
+      return true;
+    }
+    p.pos.addScaledVector(p.dir, len);
+    // draw it flying out of the laptop, converging onto the aim ray
+    p.drawPos.lerp(p.pos, Math.min(1, p.age * 6));
+    p.drawPos.addScaledVector(p.dir, len);
+    p.mesh.position.copy(p.drawPos);
+    p.mesh.rotation.x += dt * 14;
+    p.mesh.rotation.y += dt * 9;
+    return p.t <= 0;
+  }
+
+  // ------------------------------------------------------------ Staff (healer)
+  staff_shift(ent) {
+    const G = this.G;
+    for (const z of this.zones) if (z.kind === 'totem' && z.owner === ent) z.t = 0; // one at a time
+    const pos = new THREE.Vector3(ent.pos.x, ent.pos.y, ent.pos.z);
+    const mesh = makeTotem();
+    mesh.position.copy(pos);
+    G.scene.add(mesh);
+    this.zones.push({ kind: 'totem', owner: ent, pos, t: TOTEM_TIME, mesh, tick: 0 });
+    G.effects.ring(pos, 0x7dffb0, TOTEM_RADIUS, 0.6);
+    sfx.shield(this.vol(ent));
+  }
+  staff_e(ent) {
+    const G = this.G;
+    const [fx, fz] = fwd(ent);
+    const pos = new THREE.Vector3(ent.pos.x + fx * 2.6, ent.pos.y, ent.pos.z + fz * 2.6);
+    const mesh = makeBarrier();
+    mesh.position.copy(pos);
+    mesh.rotation.y = ent.yaw;
+    G.scene.add(mesh);
+    mesh.updateMatrixWorld(true);
+    G.addBlocker(mesh.userData.blocker);
+    this.zones.push({ kind: 'barrier', owner: ent, pos, t: BARRIER_TIME, mesh, age: 0 });
+    G.effects.burst(pos.clone().setY(pos.y + 1), 0x7dffb0, 20, 4);
+    sfx.shield(this.vol(ent));
+  }
+  staff_q(ent) {
+    const G = this.G;
+    const pos = new THREE.Vector3(ent.pos.x, ent.pos.y, ent.pos.z);
+    const mesh = makeGrove();
+    mesh.position.copy(pos);
+    G.scene.add(mesh);
+    this.zones.push({ kind: 'sanctuary', owner: ent, pos, t: SANCTUARY_TIME, mesh, tick: 0, age: 0 });
+    G.effects.ring(pos, 0x7dffb0, SANCTUARY_RADIUS, 0.8);
+    sfx.ult(this.vol(ent));
+  }
+  /** Is this fighter standing in a friendly Sanctuary? (30% damage reduction) */
+  inSanctuary(ent) {
+    for (const z of this.zones) {
+      if (z.kind === 'sanctuary' && z.owner.team === ent.team && z.pos.distanceTo(ent.pos) < SANCTUARY_RADIUS) return true;
+    }
+    return false;
+  }
+  removeZone(z) {
+    this.G.scene.remove(z.mesh);
+    if (z.kind === 'barrier') this.G.removeBlocker(z.mesh.userData.blocker);
+  }
+  updateZones(dt, playing) {
+    const G = this.G;
+    for (let i = this.zones.length - 1; i >= 0; i--) {
+      const z = this.zones[i];
+      z.t -= dt;
+      if (z.t <= 0 || !z.owner) { this.removeZone(z); this.zones.splice(i, 1); continue; }
+      const fade = Math.min(1, z.t / 0.4);
+      if (z.kind === 'totem' || z.kind === 'sanctuary') {
+        const tickLen = z.kind === 'totem' ? 0.5 : 0.25;
+        const amount = z.kind === 'totem' ? TOTEM_HPS * tickLen : SANCTUARY_HPS * tickLen;
+        const radius = z.kind === 'totem' ? TOTEM_RADIUS : SANCTUARY_RADIUS;
+        z.tick -= dt;
+        if (z.tick <= 0) {
+          z.tick += tickLen;
+          if (playing) {
+            for (const a of G.allies(z.owner)) {
+              if (a.alive && a.pos.distanceTo(z.pos) < radius && a.health < a.maxHealth) G.heal(a, amount * (isRooted(z.owner) ? ROOT_BONUS : 1), z.owner, true);
+            }
+          }
+          G.effects.ring(z.pos, 0x7dffb0, radius * (z.kind === 'totem' ? 1 : 0.98), 0.4);
+        }
+        z.mesh.rotation.y += dt * (z.kind === 'totem' ? 1.5 : 0.2);
+        if (z.kind === 'sanctuary') {
+          z.age += dt;
+          z.mesh.scale.setScalar(Math.min(1, z.age / 0.5) * fade);
+          if (Math.random() < dt * 30) {
+            const a = Math.random() * Math.PI * 2, r = Math.random() * SANCTUARY_RADIUS;
+            G.effects.burst(new THREE.Vector3(z.pos.x + Math.cos(a) * r, z.pos.y + 0.2, z.pos.z + Math.sin(a) * r), 0x7dffb0, 1, 1.5);
+          }
+        } else {
+          z.mesh.userData.orb.position.y = 1.55 + Math.sin(z.t * 4) * 0.06;
+        }
+      } else if (z.kind === 'barrier') {
+        z.age += dt;
+        z.mesh.scale.y = Math.min(1, z.age / 0.25) * fade;
+        z.mesh.updateMatrixWorld(true);
+      }
+    }
+  }
   /** Boomerang: flies out along the aim, then homes back to the thrower. */
   bat_shift(ent) {
     const G = this.G;
@@ -364,11 +554,11 @@ export class Abilities {
       if (d < bestD && G.clearLine(eye, chest.set(opp.pos.x, opp.pos.y + 1.2, opp.pos.z))) { best = opp; bestD = d; }
     }
     if (!best) {
-      if (ent === G.player) G.feed('NO TARGET WITHIN 5m', 'bad');
+      if (ent === G.player) G.feed(`NO TARGET WITHIN ${HOMERUN_RANGE}m`, 'bad');
       return false;
     }
     ent.yaw = Math.atan2(-(best.pos.x - ent.pos.x), -(best.pos.z - ent.pos.z));
-    ent.force = { type: 'lunge', target: best, t: 0.45, onArrive: (ok) => this.homeRun(ent, best, ok) };
+    ent.force = { type: 'lunge', target: best, t: 0.6, onArrive: (ok) => this.homeRun(ent, best, ok) };
     sfx.dash(this.vol(ent));
     if (ent === G.player) G.vmAttack();
   }
@@ -564,6 +754,13 @@ export class Abilities {
       ent.reconT = Math.max(0, ent.reconT - dt);
       ent.juggT = Math.max(0, ent.juggT - dt);
       ent.breathT = Math.max(0, ent.breathT - dt);
+      ent.overclockT = Math.max(0, ent.overclockT - dt);
+      // Staff passive: rooted after 1s standing still -> regenerate
+      if (ent.weapon.id === 'staff') {
+        const moving = Math.hypot(ent.vel.x, ent.vel.z) > 0.6 || !ent.grounded || ent.force;
+        ent.stillT = moving ? 0 : ent.stillT + dt;
+        if (playing && ent.alive && isRooted(ent) && ent.health < ent.maxHealth) G.heal(ent, ROOT_REGEN * dt, ent, true);
+      }
       if (ent.shieldT > 0) { ent.shieldT -= dt; if (ent.shieldT <= 0) ent.shield = 0; }
       ent.lastHurtT += dt;
       // Bat: remember the last 4s for Rewind (10 samples a second)
@@ -595,6 +792,7 @@ export class Abilities {
       this.updateRope(ent);
     }
     this.updateProjectiles(dt, playing);
+    this.updateZones(dt, playing);
     // Juggernaut: shrug off any stun applied this frame
     for (const ent of G.entities()) if (ent.juggT > 0) ent.stunT = 0;
   }
@@ -624,7 +822,7 @@ export class Abilities {
       if (f.type === 'dash' || opp.juggT > 0) {
         G.effects.burst(hitPos, 0xff2a3a, 14, 4);
         sfx.slash();
-        G.applyDamage(opp, f.type === 'dash' ? 50 : 45, ent, false);
+        G.applyDamage(opp, f.type === 'dash' ? 40 : 45, ent, false);
         if (f.type !== 'dash') ent.force = null;
       } else {
         const nx = dx / (d || 1), nz = dz / (d || 1);
@@ -668,6 +866,10 @@ export class Abilities {
       p.t -= dt;
       if (p.kind === 'hook') {
         if (this.updateHook(p, dt, playing)) { this.projectiles.splice(i, 1); G.scene.remove(p.mesh); }
+        continue;
+      }
+      if (p.kind === 'key') {
+        if (this.updateKey(p, dt, playing)) { this.projectiles.splice(i, 1); G.scene.remove(p.mesh); }
         continue;
       }
       if (p.kind === 'boomerang') {
@@ -759,7 +961,7 @@ export class Abilities {
       const chest = new THREE.Vector3(opp.pos.x, opp.pos.y + 1.2, opp.pos.z);
       const d = p.pos.distanceTo(chest);
       if (d < FLASH_RADIUS && G.clearLine(p.pos, chest)) {
-        opp.stunT = Math.max(opp.stunT, 1.3);
+        opp.stunT = Math.max(opp.stunT, 1.0);
         if (opp === G.player) { G.flash(1); sfx.stun(); }
         G.feedFor(p.owner, opp, opp === G.player ? 'FLASHED!' : 'ENEMY FLASHED!', opp === G.player ? 'bad' : 'good');
         G.applyDamage(opp, 35, p.owner, false);
@@ -769,9 +971,70 @@ export class Abilities {
 }
 
 const HOOK_SPEED = 55, HOOK_RANGE = 22;
-const PATCH_HEAL = 150;
+const PATCH_HEAL = 120;
+const BLINK_DIST = 9, HOTFIX_RADIUS = 10, HOTFIX_HEAL = 80, OVERCLOCK_TIME = 7, KEY_LIFE = 1.4;
+const TOTEM_TIME = 10, TOTEM_RADIUS = 8, TOTEM_HPS = 20;
+const BARRIER_TIME = 5, SANCTUARY_TIME = 7, SANCTUARY_RADIUS = 9, SANCTUARY_HPS = 40;
+const ROOT_REGEN = 8, ROOT_BONUS = 1.5;
+export const ROOT_HEAL_BONUS = ROOT_BONUS;
+
+const keyMats = [0xe8ffe0, 0xb8ff8a, 0x76ff03].map((c) => new THREE.MeshStandardMaterial({ color: c, emissive: 0x2a6000, emissiveIntensity: 0.6, roughness: 0.4 }));
+const keyGeo = new THREE.BoxGeometry(0.11, 0.06, 0.11);
+function makeKeycap() {
+  const m = new THREE.Mesh(keyGeo, keyMats[Math.floor(Math.random() * keyMats.length)]);
+  return m;
+}
+function makeTotem() {
+  const g = new THREE.Group();
+  const wood = new THREE.MeshStandardMaterial({ color: 0x6b4a2b, roughness: 0.9 });
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 1.4, 8), wood);
+  pole.position.y = 0.7;
+  pole.castShadow = true;
+  const face = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.22, 0.05), new THREE.MeshStandardMaterial({ color: 0x3d8b5a }));
+  face.position.set(0, 1.0, 0.15);
+  const orb = new THREE.Mesh(new THREE.SphereGeometry(0.16, 14, 10), new THREE.MeshBasicMaterial({ color: 0x7dffb0 }));
+  orb.position.y = 1.55;
+  const leaves = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.05, 6, 12), new THREE.MeshStandardMaterial({ color: 0x2f8a3c }));
+  leaves.rotation.x = Math.PI / 2;
+  leaves.position.y = 1.38;
+  g.add(pole, face, orb, leaves); // no lights here: adding lights at runtime recompiles every shader
+  g.userData.orb = orb;
+  return g;
+}
+function makeBarrier() {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({ color: 0x2f8a5a, emissive: 0x1d6b44, emissiveIntensity: 0.6, transparent: true, opacity: 0.75, roughness: 0.6 });
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(5, 2.6, 0.25), mat);
+  wall.position.y = 1.3;
+  g.add(wall);
+  const vine = new THREE.MeshStandardMaterial({ color: 0x1b5e20, roughness: 0.8 });
+  for (let i = 0; i < 7; i++) {
+    const v = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 2.7, 6), vine);
+    v.position.set(-2.25 + i * 0.75, 1.3, 0);
+    v.rotation.z = (i % 2 ? 1 : -1) * 0.12;
+    g.add(v);
+  }
+  g.userData.blocker = wall; // shots raycast against this
+  return g;
+}
+function makeGrove() {
+  const g = new THREE.Group();
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(SANCTUARY_RADIUS, 40),
+    new THREE.MeshBasicMaterial({ color: 0x7dffb0, transparent: true, opacity: 0.16, depthWrite: false }));
+  disc.rotation.x = -Math.PI / 2;
+  disc.position.y = 0.03;
+  const edge = new THREE.Mesh(new THREE.TorusGeometry(SANCTUARY_RADIUS, 0.06, 6, 64), new THREE.MeshBasicMaterial({ color: 0x7dffb0 }));
+  edge.rotation.x = Math.PI / 2;
+  edge.position.y = 0.05;
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.4, 2.4, 8), new THREE.MeshStandardMaterial({ color: 0x6b4a2b }));
+  trunk.position.y = 1.2;
+  const crown = new THREE.Mesh(new THREE.SphereGeometry(1.4, 12, 10), new THREE.MeshStandardMaterial({ color: 0x3ea65a, emissive: 0x1b5e20, emissiveIntensity: 0.5 }));
+  crown.position.y = 3.0;
+  g.add(disc, edge, trunk, crown);
+  return g;
+}
 const BOOMERANG_SPEED = 28, BOOMERANG_RANGE = 18, BOOMERANG_DMG = 35;
-const HOMERUN_RANGE = 5, HOMERUN_DMG = 130;
+const HOMERUN_RANGE = 10, HOMERUN_DMG = 110;
 const REWIND_SAMPLES = 40, REWIND_TIME = 0.6; // 40 samples x 0.1s = 4 seconds
 const boomMat = new THREE.MeshStandardMaterial({ color: 0xc8955a, roughness: 0.6 });
 const boomTipMat = new THREE.MeshStandardMaterial({ color: 0xf48fb1, roughness: 0.5 });

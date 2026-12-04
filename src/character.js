@@ -243,7 +243,8 @@ export function createCharacter(color) {
       let rx, lx, rz = 0, lz = 0;
       if (type === 'gun') {
         rx = Math.PI / 2 + o.pitch + 0.35 * kick;
-        if (current === 'sniper' || current === 'shotgun') { lx = Math.PI / 2 + o.pitch - 0.1; lz = 0.55; rz = -0.05; }
+        if (current === 'sniper' || current === 'shotgun' || current === 'staff') { lx = Math.PI / 2 + o.pitch - 0.1; lz = 0.55; rz = -0.05; }
+        else if (current === 'laptop') { rx = 1.2 + 0.2 * kick; lx = 1.2; lz = 0.5; rz = -0.5; }
         else { lx = 0.15 - walk * 0.5; }
       } else {
         const isFists = current === 'fists';
@@ -381,6 +382,34 @@ function buildOutfit(kind, body) {
       add(part(new THREE.TorusGeometry(0.17, 0.03, 8, 18), OM.red, 0, 1.43, 0, Math.PI / 2)); // collar
       add(part(sph(0.04), OM.gold, 0, 1.38, -0.18)); // sleigh bell
       break;
+    case 'sweater': { // ugly Christmas sweater + antler headband
+      for (const y of [1.3, 0.92]) {
+        add(part(bx(0.58, 0.07, 0.34), OM.white, 0, y, 0));
+        for (let i = 0; i < 5; i++) add(part(bx(0.06, 0.06, 0.02), i % 2 ? OM.green : OM.gold, -0.22 + i * 0.11, y, -0.175, 0, 0, Math.PI / 4));
+      }
+      add(part(bx(0.14, 0.03, 0.02), OM.white, 0, 1.11, -0.17)); // snowflake
+      add(part(bx(0.03, 0.14, 0.02), OM.white, 0, 1.11, -0.17));
+      add(part(bx(0.1, 0.03, 0.02), OM.white, 0, 1.11, -0.172, 0, 0, Math.PI / 4));
+      add(part(bx(0.1, 0.03, 0.02), OM.white, 0, 1.11, -0.172, 0, 0, -Math.PI / 4));
+      add(part(new THREE.TorusGeometry(0.25, 0.02, 6, 20, Math.PI), OM.black, 0, 1.66, 0));
+      for (const s of [1, -1]) {
+        add(part(cyl(0.02, 0.025, 0.22, 6), OM.brown, 0.17 * s, 1.95, 0, 0, 0, -0.4 * s));
+        add(part(cyl(0.015, 0.02, 0.1, 6), OM.brown, 0.24 * s, 2.0, 0, 0, 0, -1.2 * s));
+      }
+      add(part(sph(0.035), OM.gold, 0, 1.42, -0.15)); // jingle bell
+      break;
+    }
+    case 'frostfather': { // Ded Moroz: tall fur-trimmed hat, long beard, long robe
+      add(part(cyl(0.2, 0.25, 0.38), mat(0x2c5fb3), 0, 1.96, 0));
+      add(part(cyl(0.27, 0.27, 0.09), OM.white, 0, 1.8, 0));
+      add(part(sph(0.2), mat(0x2c5fb3), 0, 2.12, 0));
+      { const beard = part(bx(0.3, 0.55, 0.12), OM.white, 0, 1.25, -0.17); add(beard); }
+      add(part(sph(0.16), OM.white, 0, 1.5, -0.12));
+      add(part(cyl(0.3, 0.46, 0.8, 14), mat(0x2c5fb3), 0, 0.44, 0));
+      add(part(cyl(0.47, 0.47, 0.08, 14), OM.white, 0, 0.06, 0)); // fur hem
+      for (let i = 0; i < 5; i++) add(part(sph(0.03), mat(0xbff4ff, { emissive: 0x6fdcff, emissiveIntensity: 1 }), -0.2 + i * 0.1, 0.55, -0.4 + Math.abs(i - 2) * 0.02)); // snowflakes on the robe
+      break;
+    }
     case 'tree': {
       add(part(cone(0.5, 0.75, 16), OM.green, 0, 0.98, 0)); // lower boughs
       add(part(cone(0.4, 0.55, 16), OM.green, 0, 1.32, 0)); // upper boughs
@@ -458,6 +487,24 @@ function buildLook(look, body) {
       add(fro);
       break;
     }
+    case 'headphones': { // messy hair + big headphones
+      add(part(sph(0.25), hair, 0, 1.67, 0.03));
+      for (const [x, z] of [[0.1, -0.16], [-0.06, -0.18], [0.02, -0.2]]) add(part(bx(0.1, 0.06, 0.08), hair, x, 1.83, z, 0.4, 0, 0.3));
+      add(part(new THREE.TorusGeometry(0.27, 0.025, 6, 20, Math.PI), mat(0x222222), 0, 1.66, 0));
+      for (const s of [1, -1]) add(part(cyl(0.1, 0.1, 0.07, 14), acc, 0.27 * s, 1.64, 0, 0, 0, Math.PI / 2));
+      break;
+    }
+    case 'leafcrown': // long white hair under a crown of leaves
+      add(part(sph(0.25), hair, 0, 1.66, 0.04));
+      add(part(bx(0.46, 0.5, 0.12), hair, 0, 1.45, 0.17)); // hair down the back
+      add(part(new THREE.TorusGeometry(0.25, 0.03, 6, 20), mat(0x2f8a3c), 0, 1.8, 0, Math.PI / 2 + 0.1));
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        add(part(bx(0.08, 0.02, 0.05), mat(i % 2 ? 0x3ea65a : 0x6fbf40), Math.sin(a) * 0.25, 1.83, Math.cos(a) * 0.25, 0.5, a, 0));
+      }
+      add(part(cone(0.03, 0.12), mat(0x5a3418), 0.1, 1.92, -0.05, 0, 0, -0.4)); // little antler twigs
+      add(part(cone(0.03, 0.12), mat(0x5a3418), -0.1, 1.92, -0.05, 0, 0, 0.4));
+      break;
     case 'cap': // backwards baseball cap over teal hair
       add(part(new THREE.SphereGeometry(0.255, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), mat(0xe8508e), 0, 1.66, 0));
       add(part(bx(0.26, 0.025, 0.2), mat(0xe8508e), 0, 1.68, 0.3)); // brim, pointing back
@@ -513,6 +560,19 @@ function buildLook(look, body) {
       }
       add(part(bx(0.58, 0.08, 0.34), mat(0x2a2f1a), 0, 0.82, 0));
       add(part(bx(0.05, 0.08, 0.02), mat(0xc0c8d8, { metalness: 0.9 }), 0.08, 1.32, -0.17)); // dog tag
+      break;
+    }
+    case 'hoodie': // hood down at the back, kangaroo pocket, drawstrings
+      add(part(sph(0.22), mat(look.shirt), 0, 1.45, 0.2));
+      add(part(bx(0.36, 0.16, 0.03), mat(0x4a4e5a), 0, 0.95, -0.165));
+      for (const s of [1, -1]) add(part(bx(0.02, 0.18, 0.02), mat(0xffffff), 0.06 * s, 1.3, -0.17));
+      add(part(bx(0.1, 0.1, 0.02), acc, -0.15, 1.24, -0.165)); // terminal-green patch
+      break;
+    case 'robe': { // long robe skirt + rope belt + satchel
+      add(part(cyl(0.3, 0.44, 0.78, 14), mat(look.shirt), 0, 0.45, 0));
+      add(part(new THREE.TorusGeometry(0.3, 0.035, 6, 18), acc, 0, 0.84, 0, Math.PI / 2));
+      add(part(bx(0.04, 0.3, 0.04), acc, 0.12, 0.66, -0.3));
+      add(part(bx(0.16, 0.16, 0.08), mat(0x6b4a2b), -0.33, 0.8, 0.05)); // satchel
       break;
     }
     case 'varsity': // letter jacket: white trim, big letter, gold chain

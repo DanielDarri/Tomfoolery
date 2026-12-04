@@ -29,6 +29,14 @@ export const LOOKS = {
     name: 'Commando', blurb: 'Big afro, olive fatigues and a shell bandolier.',
     shirt: 0x5c6b2e, sleeves: 0x5c6b2e, pants: 0x3c4422, skin: 0x5e3a22, hair: 'afro', hairColor: 0x1d1410, gear: 'bandolier', accent: 0xd4a637,
   },
+  laptop: {
+    name: 'Night Shift', blurb: 'Gray hoodie, big green headphones and a terminal tan.',
+    shirt: 0x5a5f6e, sleeves: 0x5a5f6e, pants: 0x23324d, skin: 0xc68c63, hair: 'headphones', hairColor: 0x3b2416, gear: 'hoodie', accent: 0x76ff03,
+  },
+  staff: {
+    name: 'Grove Keeper', blurb: 'Leaf crown, long white hair and a mossy robe with a rope belt.',
+    shirt: 0x3f6b3a, sleeves: 0x3f6b3a, pants: 0x2f4a2a, skin: 0xe8c4a0, hair: 'leafcrown', hairColor: 0xe8e8e0, gear: 'robe', accent: 0x8d6e3f,
+  },
   bat: {
     name: 'Varsity', blurb: 'Backwards cap, teal hair and a pink-and-white letter jacket.',
     shirt: 0xe8508e, sleeves: 0xf4f4f4, pants: 0x2b2f45, skin: 0xf0c2a0, hair: 'cap', hairColor: 0x2ad0c0, gear: 'varsity', accent: 0xffffff,
@@ -76,6 +84,16 @@ export const XMAS_SKINS = {
     id: 'xmas', name: 'Tannenbaum', icon: '🎄',
     desc: 'A walking Christmas tree with baubles and a star, swinging a Yule-log bat.',
     suit: 0x1d6b34, sleeve: 0x1d6b34, cuff: 0xe0b040, outfit: 'tree', weapon: 'yule',
+  },
+  laptop: {
+    id: 'xmas', name: 'Ugly Sweater Dev', icon: '🧶',
+    desc: 'A gloriously ugly Christmas sweater, antler headband and a candy-red laptop with a Santa hat.',
+    suit: 0xc4161c, sleeve: 0x1f8a3c, cuff: 0xffffff, outfit: 'sweater', weapon: 'festive',
+  },
+  staff: {
+    id: 'xmas', name: 'Father Frost', icon: '❄️',
+    desc: 'Icy-blue fur-trimmed robe, tall hat, beard down to his belt and a crystal staff.',
+    suit: 0x2c5fb3, sleeve: 0x2c5fb3, cuff: 0xffffff, outfit: 'frostfather', weapon: 'ice',
   },
 };
 

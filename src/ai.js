@@ -80,14 +80,15 @@ export class AIController {
       this.strafeT = 0.6 + Math.random() * 1.6;
     }
 
+    const ally = t.team === e.team; // supports aim at hurt teammates to heal them
     // don't attack into a deflect/parry (normal & hard)
-    const holdFire = t.deflectT > 0 && d.respectDeflect;
+    const holdFire = !ally && t.deflectT > 0 && d.respectDeflect;
 
     // ---- abilities (evaluated a few times per second, not every frame) ----
     this.abilityT -= dt;
     if (this.abilityT <= 0) {
       this.abilityT = 0.25;
-      out.ability = this.decideAbility(dist, los, nx, nz, t);
+      out.ability = this.decideAbility(dist, los, nx, nz, t, ctx);
     }
 
     if (w.type === 'melee') {
@@ -115,15 +116,17 @@ export class AIController {
     }
 
     // ---- ranged: keep preferred distance, strafe, shoot ----
-    const [minD, maxD] = w.id === 'sniper' ? [14, 30] : w.id === 'shotgun' ? [2.5, 7] : [6, 13];
+    const [minD, maxD] = w.id === 'sniper' ? [14, 30] : w.id === 'shotgun' ? [2.5, 7]
+      : w.id === 'staff' ? (ally ? [3, 10] : [9, 15]) : w.id === 'laptop' ? (ally ? [4, 12] : [8, 15]) : [6, 13];
     if (this.noLosT > 1.2 && !(e.railT > 0)) {
       out.moveX = px; out.moveZ = pz; // go find the target
     } else {
       const radial = dist < minD ? -1 : dist > maxD ? 1 : 0;
-      const strafeAmt = w.id === 'sniper' && this.aimT > 0 ? 0.3 : 1;
+      // the druid plants his feet while healing (Deep Roots); other healers strafe less
+      const strafeAmt = w.id === 'staff' && radial === 0 ? 0 : (w.id === 'sniper' && this.aimT > 0) || ally ? 0.3 : 1;
       out.moveX = nx * radial + -nz * this.strafeDir * strafeAmt;
       out.moveZ = nz * radial + nx * this.strafeDir * strafeAmt;
-      if (t.weapon.type === 'melee' && dist < 8 && w.id !== 'shotgun') { // kite melee rushers (the shotgun wants them close)
+      if (!ally && t.weapon.type === 'melee' && dist < 8 && w.id !== 'shotgun') { // kite melee rushers (the shotgun wants them close)
         out.moveX -= nx * 1.3;
         out.moveZ -= nz * 1.3;
       }
@@ -131,9 +134,15 @@ export class AIController {
 
     if (e.ammo <= 0 && e.reloadT <= 0) out.reload = true;
     const sees = (los && this.seenT > d.reaction) || e.railT > 0;
-    const canShoot = sees && !holdFire && e.reloadT <= 0 && e.ammo > 0;
+    const canShoot = sees && !holdFire && e.reloadT <= 0 && (!w.mag || e.ammo > 0);
+    if (ally) this.headIntent = false;
 
-    if (w.id === 'shotgun') {
+    if (w.support) {
+      // keycaps / life beam: fire whenever lined up (teammate = heal, enemy = damage)
+      const aimOff = this.aimPoint.distanceTo(this.tp) / dist;
+      const inRange = w.beam ? dist < w.beam.range - 1 : dist < 40;
+      if (canShoot && inRange && (w.beam || e.cooldown <= 0) && aimOff < (w.beam ? 0.4 : 0.15) && facingErr < 0.35) out.attack = true;
+    } else if (w.id === 'shotgun') {
       // blast up close, choke shot at range
       const aimOff = this.aimPoint.distanceTo(this.tp) / dist;
       if (canShoot && e.cooldown <= 0 && aimOff < 0.15 && facingErr < 0.3 && dist < 30) {
@@ -169,7 +178,7 @@ export class AIController {
     return out;
   }
 
-  decideAbility(dist, los, nx, nz, t) {
+  decideAbility(dist, los, nx, nz, t, ctx) {
     const e = this.ent, d = this.d;
     const ready = (s) => (s === 'q' ? e.ult >= 100 : e.cd[s] <= 0);
     const roll = () => Math.random() < d.abilityChance;
@@ -195,11 +204,30 @@ export class AIController {
           return { slot: 'e', target: t.pos.clone().addScaledVector(t.vel, (dist / 26) * d.lead) };
         }
         break;
+      case 'laptop': {
+        const ally = t.team === e.team;
+        const hurt = ctx.alliesHurt ? ctx.alliesHurt(10, 0.6) : 0;
+        if (ready('q') && (ally || (los && dist < 25)) && roll()) return { slot: 'q' };
+        if (ready('e') && (hurt >= 2 || e.health < e.maxHealth * 0.5) && roll()) return { slot: 'e' };
+        if (ready('shift') && roll()) {
+          if (!ally && e.lastHurtT < 0.3 && dist < 8) return { slot: 'shift', dir: rot(-nx, -nz, 0.6 * s) }; // escape
+          if (ally && dist > 16) return { slot: 'shift', dir: [nx, nz] };                                   // rush to the patient
+        }
+        break;
+      }
+      case 'staff': {
+        const ally = t.team === e.team;
+        const hurt = ctx.alliesHurt ? ctx.alliesHurt(9, 0.6) : 0;
+        if (ready('q') && (hurt >= 2 || (e.health < e.maxHealth * 0.45 && e.lastHurtT < 1)) && roll()) return { slot: 'q' };
+        if (ready('shift') && ((ctx.alliesHurt && ctx.alliesHurt(8, 0.8) >= 1) || e.health < e.maxHealth * 0.7) && roll()) return { slot: 'shift' };
+        if (ready('e') && !ally && targetGun && los && e.lastHurtT < 0.5 && dist > 5 && roll()) return { slot: 'e' };
+        break;
+      }
       case 'bat': {
         // rewind when hurt, if 4 seconds ago was a lot healthier
         const past = e.hist.length ? e.hist[0].h : 0;
         if (ready('q') && e.health < e.maxHealth * 0.45 && past > e.health + 60 && roll()) return { slot: 'q' };
-        if (ready('e') && los && dist < 4.8 && dist > 1.6 && t.deflectT <= 0 && roll()) return { slot: 'e' };
+        if (ready('e') && los && dist < 9.8 && dist > 1.6 && t.deflectT <= 0 && roll()) return { slot: 'e' };
         if (ready('shift') && los && dist > 5 && dist < 18 && t.deflectT <= 0 && roll()) return { slot: 'shift' };
         break;
       }

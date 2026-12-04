@@ -22,6 +22,7 @@ function buildModel(id, skin) {
     lh.position.set(-0.02, 0, 0.04);
     m.userData.pump.add(lh);
   } else {
+    if (id === 'laptop') m.scale.setScalar(0.62); // keep the screen out of the crosshair
     const h = makeHand(sl, cf);
     if (id === 'sniper') h.position.set(0, -0.02, 0.03);
     if (id === 'hammer') h.position.set(0, 0, 0.02);
@@ -62,6 +63,8 @@ export class ViewModel {
       hammer: { p: [0.36, -0.46, -0.6], r: [0.75, 0.2, 0.15] },
       shotgun: { p: [0.2, -0.21, -0.62], r: [0, 0.05, 0] },
       pistol: { p: [0.2, -0.2, -0.48], r: [0, 0, 0] },
+      laptop: { p: [0.24, -0.3, -0.46], r: [0.3, -0.25, 0] },
+      staff: { p: [0.3, -0.42, -0.42], r: [0.55, 0.12, 0] },
       sniper: { p: [0.2, -0.22, -0.42], r: [0, 0, 0] },
     };
 
